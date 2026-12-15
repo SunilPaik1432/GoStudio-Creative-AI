@@ -7,13 +7,31 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - FAL_KEY=${FAL_KEY:-}
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+      - GOSTUDIO_DISABLE_PAID_GENERATION=true
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - GOSTUDIO_MAX_SESSION_SPEND_USD=${GOSTUDIO_MAX_SESSION_SPEND_USD:-10.00}
       - GOSTUDIO_APPROVAL_THRESHOLD_USD=${GOSTUDIO_APPROVAL_THRESHOLD_USD:-0.25}
       - GOSTUDIO_MAX_GENERATIONS_PER_MINUTE=${GOSTUDIO_MAX_GENERATIONS_PER_MINUTE:-12}
+      - GOSTUDIO_REQUEST_TIMEOUT_MS=${GOSTUDIO_REQUEST_TIMEOUT_MS:-60000}
       - GOSTUDIO_DATA_DIR=/app/.data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - gostudio_data:/app/.data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
 volumes:

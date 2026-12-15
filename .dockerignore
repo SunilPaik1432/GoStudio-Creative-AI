@@ -1,0 +1,39 @@
+# Git & CI metadata
+.git
+.gitignore
+.github
+
+# Local secrets & credentials (never copy into build context)
+.env
+.env.*
+*.pem
+*.key
+*.crt
+
+# Local runtime storage & uploads
+.data
+.data/
+
+# Dependencies & build outputs
+node_modules
+.next
+out
+build
+dist
+coverage
+
+# Test artifacts & documentation media
+test-results
+playwright-report
+docs
+
+# Generated TypeScript & Next artifacts
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs & OS junk
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db

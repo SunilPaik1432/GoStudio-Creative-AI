@@ -53,6 +53,13 @@ npm run dev
 | `GOSTUDIO_REQUEST_TIMEOUT_MS` | No | `60000` | Request stream timeout. |
 | `GOSTUDIO_DATA_DIR` | No | `.data` | Local atomic JSON & upload storage directory. |
 
+## Docker & Automated Container Verification
+
+- **`.dockerignore`:** Excludes `.env`, `.env.*`, `.data/`, `node_modules/`, `.next/`, `.git/`, `docs/`, `test-results/`, `playwright-report/`, and build artifacts from the build context.
+- **`Dockerfile` (`node:22-alpine`):** Prunes to production dependencies (`npm ci --omit=dev`), sets `GOSTUDIO_DISABLE_PAID_GENERATION=true`, configures `OLLAMA_BASE_URL=http://host.docker.internal:11434`, runs as non-root `nextjs:nodejs` (UID/GID `1001`) with writable `/app/.data`, and defines a `/api/health` `HEALTHCHECK`.
+- **`compose.yaml`:** Starts without requiring `FAL_KEY`, persists `.data/` via `gostudio_data:/app/.data`, keeps `GOSTUDIO_DISABLE_PAID_GENERATION=true`, and maps `host.docker.internal:host-gateway` so containers reach host Ollama cleanly.
+- **`.github/workflows/docker.yml`:** Builds the image on Ubuntu, validates `docker compose config`, verifies non-root `nextjs` execution and image hygiene, boots the container without `FAL_KEY`, checks `/api/health`, `/api/studio`, `/api/fal/auth-status`, paid-generation blocking (`paid_generation_disabled`), writable `/app/.data/studio-db.json`, Ollama DNS/env wiring, prints logs, and tears down cleanly.
+
 ## Verification Commands
 
 ```bash
