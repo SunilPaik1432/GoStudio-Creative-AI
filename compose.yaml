@@ -1,0 +1,20 @@
+services:
+  gostudio-creative-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - FAL_KEY=${FAL_KEY:-}
+      - GOSTUDIO_MAX_SESSION_SPEND_USD=${GOSTUDIO_MAX_SESSION_SPEND_USD:-10.00}
+      - GOSTUDIO_APPROVAL_THRESHOLD_USD=${GOSTUDIO_APPROVAL_THRESHOLD_USD:-0.25}
+      - GOSTUDIO_MAX_GENERATIONS_PER_MINUTE=${GOSTUDIO_MAX_GENERATIONS_PER_MINUTE:-12}
+      - GOSTUDIO_DATA_DIR=/app/.data
+    volumes:
+      - gostudio_data:/app/.data
+    restart: unless-stopped
+
+volumes:
+  gostudio_data:

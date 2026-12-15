@@ -1,0 +1,43 @@
+{
+  "name": "gostudio-creative-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GoStudio Creative AI — Conversational AI Creative Studio powered by the official fal Agent SDK",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "secret-scan": "node scripts/secret-scan.mjs",
+    "smoke:fal": "node scripts/smoke-test-fal.mjs",
+    "verify": "npm run typecheck && npm run test && npm run secret-scan && npm run build"
+  },
+  "dependencies": {
+    "@fal-ai/client": "1.11.0-alpha.4",
+    "framer-motion": "^12.6.0",
+    "lucide-react": "^0.511.0",
+    "next": "16.5.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "eslint": "^9.25.0",
+    "eslint-config-next": "16.5.1",
+    "jsdom": "^26.1.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}
