@@ -1,6 +1,7 @@
+import { getModelById } from "@/lib/catalog/models";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { answerAndResumeAgentStream, executeAgentStream } from "@/lib/fal/agent-service";
+import { executeAgentStream } from "@/lib/fal/agent-service";
 import { getServerEnv, hasFalKey } from "@/lib/security/env";
 import { readStudioDb, updateStudioDb } from "@/lib/storage/persistence";
 
@@ -43,6 +44,11 @@ export async function POST(req: Request) {
     }
 
     const isLocalBudgetGate = payload.responseId.startsWith("local-approval-");
+    if (!isLocalBudgetGate || payload.kind !== "approval" || !payload.decision ||
+        msg.retryPayload?.providerMode !== "fal" || !msg.pendingInputs?.some(p =>
+          p.status === "waiting" && p.responseId === payload.responseId && p.inputRequestId === payload.inputRequestId)) {
+      return NextResponse.json({ error: "Start a new V1 image request." }, { status: 409 });
+    }
     const encoder = new TextEncoder();
     const env = getServerEnv();
     const abortController = new AbortController();
@@ -94,6 +100,10 @@ export async function POST(req: Request) {
                 prompt: msg.retryPayload?.prompt || "Continue approved generation",
                 modelId: msg.retryPayload?.modelId || conv.preferredModelId,
                 modality: msg.retryPayload?.modality || conv.modality,
+                attachments: msg.retryPayload?.attachments,
+                referenceUrls: msg.retryPayload?.referenceUrls,
+                inputArtifactIds: msg.retryPayload?.inputArtifactIds,
+                aspectRatio: msg.retryPayload?.aspectRatio,
                 approvedByUser: true,
               },
               abortController.signal
@@ -115,6 +125,9 @@ export async function POST(req: Request) {
                 m.pendingInputs = latest.pendingInputs;
               }
               if (latest?.artifacts?.length) {
+                current.spendLedger.unshift({ id: crypto.randomUUID(), conversationId: conv.id,
+                  modelId: latest.modelUsed, modality: "image", estimatedUsd: getModelById(latest.modelUsed).estimatedUnitUsd,
+                  createdAt: new Date().toISOString(), status: "charged" });
                 current.artifacts.unshift(...latest.artifacts);
               }
             });
@@ -122,49 +135,6 @@ export async function POST(req: Request) {
             return;
           }
 
-          const answerBody =
-            payload.kind === "approval"
-              ? ({ kind: "approval", decision: payload.decision ?? "approve" } as const)
-              : ({ kind: "answers", answers: payload.answers ?? [] } as const);
-
-          let latest: Awaited<
-            ReturnType<typeof answerAndResumeAgentStream>
-          > extends AsyncGenerator<infer T>
-            ? T | null
-            : null = null;
-
-          for await (const snapshot of answerAndResumeAgentStream({
-            responseId: payload.responseId,
-            inputRequestId: payload.inputRequestId,
-            answer: answerBody,
-            conversationId: conv.id,
-            projectId: conv.projectId,
-            prompt: msg.retryPayload?.prompt || "",
-            modelId: msg.modelUsed || conv.preferredModelId,
-            idempotencyKey: `ans-${payload.inputRequestId}-${Date.now()}`,
-            signal: abortController.signal,
-          })) {
-            latest = snapshot;
-            emit({ type: "snapshot", assistantMessageId: msg.id, snapshot });
-          }
-
-          await updateStudioDb((current) => {
-            const c = current.conversations.find((item) => item.id === payload.conversationId);
-            const m = c?.messages.find((item) => item.id === payload.assistantMessageId);
-            if (m && latest) {
-              m.content = latest.outputText;
-              m.status = latest.status;
-              m.phase = latest.phase;
-              m.artifacts = latest.artifacts;
-              m.activities = latest.activities;
-              m.pendingInputs = latest.pendingInputs;
-            }
-            if (latest?.artifacts?.length) {
-              current.artifacts.unshift(...latest.artifacts);
-            }
-          });
-
-          emit({ type: "done", assistantMessageId: msg.id });
         } catch (err) {
           const message = err instanceof Error ? err.message : "Failed to submit answer to fal Agent.";
           emit({ type: "error", assistantMessageId: msg.id, error: message });

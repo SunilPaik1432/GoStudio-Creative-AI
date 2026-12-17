@@ -7,12 +7,12 @@ export const DEFAULT_PROMPT_TEMPLATES: PromptTemplate[] = [
     category: "image",
     prompt:
       "Minimalist matte ceramic espresso cup on warm travertine stone, soft architectural morning sunlight, shallow depth of field, editorial commercial photography, 85mm lens",
-    recommendedModelId: "fal-ai/flux-pro/v1.1",
+    recommendedModelId: "openai/gpt-image-2",
     tags: ["product", "editorial", "lighting"],
   },
   {
     id: "pt-cyberpunk-reel",
-    title: "Cinematic Rainy Alley Push-In",
+    title: "Version 2 - Cinematic Rainy Alley Push-In",
     category: "video",
     prompt:
       "Slow dolly push-in through a rain-slicked neon alleyway at midnight, volumetric mist, glowing holographic signage reflecting on wet asphalt, anamorphic lens flare, 24fps",
@@ -25,7 +25,7 @@ export const DEFAULT_PROMPT_TEMPLATES: PromptTemplate[] = [
     category: "edit",
     prompt:
       "Remove the background cleanly from the attached product photo while preserving delicate edge highlights and natural drop-shadow separation.",
-    recommendedModelId: "fal-ai/birefnet",
+    recommendedModelId: "google/nano-banana-2.1/edit",
     tags: ["edit", "background-removal", "ecommerce"],
   },
   {
@@ -34,12 +34,12 @@ export const DEFAULT_PROMPT_TEMPLATES: PromptTemplate[] = [
     category: "edit",
     prompt:
       "Restyle the attached image as a 3-color Swiss brutalist risograph print on textured cotton paper, bold cobalt blue and vermilion ink grain, crisp geometric typography",
-    recommendedModelId: "fal-ai/flux/dev",
+    recommendedModelId: "openai/gpt-image-2/edit",
     tags: ["style-transfer", "poster", "print"],
   },
   {
     id: "pt-ambient-score",
-    title: "Warm Analog Synth Bed",
+    title: "Version 2 - Warm Analog Synth Bed",
     category: "audio",
     prompt:
       "Warm analog Juno synthesizer ambient score, gentle tape saturation, 92 BPM, evolving airy pads suitable for a product launch reel",
@@ -48,7 +48,7 @@ export const DEFAULT_PROMPT_TEMPLATES: PromptTemplate[] = [
   },
   {
     id: "pt-3d-turntable",
-    title: "Single-Image 3D Product Mesh",
+    title: "Version 2 - Single-Image 3D Product Mesh",
     category: "3d",
     prompt:
       "Convert the attached isolated product image into a textured 3D mesh suitable for interactive turntable inspection.",
@@ -60,7 +60,7 @@ export const DEFAULT_PROMPT_TEMPLATES: PromptTemplate[] = [
 export const DEFAULT_SAVED_SKILLS: SavedSkillRecipe[] = [
   {
     id: "skill-product-to-video",
-    name: "Product Shot -> Launch Reel",
+    name: "Version 2 - Product Shot -> Launch Reel",
     slug: "product-to-launch-reel",
     description:
       "Generates a clean studio product hero image, asks for aspect ratio confirmation if needed, and animates a 5-second camera orbit clip.",
@@ -77,20 +77,20 @@ export const DEFAULT_SAVED_SKILLS: SavedSkillRecipe[] = [
   },
   {
     id: "skill-ecommerce-pack",
-    name: "Clean Cutout + 2x Upscale",
+    name: "Product Background Cleanup",
     slug: "clean-cutout-upscale",
     description:
-      "Removes the background from an uploaded product image with BiRefNet and enhances edge sharpness with Clarity Upscaler.",
+      "Removes the background from an uploaded product image and requests sharper edges in one image edit.",
     category: "edit",
     promptTemplate:
       "Remove the background from my attached image and upscale the resulting subject to crisp high resolution for storefront use.",
     steps: [
-      "Segment foreground via BiRefNet",
-      "Reconstruct crisp detail via Clarity Upscaler",
+      "Isolate the foreground",
+      "Request crisp subject detail",
       "Return before/after comparison",
     ],
     defaultModelId: "fal-agent/auto",
-    estimatedUsd: 0.035,
+    estimatedUsd: 0.30,
   },
   {
     id: "skill-social-storyboard",
@@ -123,7 +123,7 @@ export const DEFAULT_SAVED_SKILLS: SavedSkillRecipe[] = [
       "Apply stylistic lighting and palette",
       "Provide before/after diff slider",
     ],
-    defaultModelId: "fal-ai/flux/dev",
-    estimatedUsd: 0.025,
+    defaultModelId: "google/nano-banana-2.1/edit",
+    estimatedUsd: 0.30,
   },
 ];

@@ -42,6 +42,7 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     process.env.FAL_KEY = origKey;
     process.env.GOSTUDIO_DATA_DIR = origDataDir;
     process.env.GOSTUDIO_DISABLE_PAID_GENERATION = origDisablePaid;
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
@@ -181,54 +182,35 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     expect(badRes.status).toBe(400);
   });
 
+  it("blocks unsupported requests and caps concurrent attempts even after a spend reset", async () => {
+    vi.stubEnv("REVIEWER_GENERATION_LIMIT", "1");
+    process.env.FAL_KEY = ["mock","offline","only"].join("_");
+    const subscribe = vi.fn(async () => ({data:{images:[{url:"https://v3b.fal.media/files/test.png"}]}}));
+    vi.spyOn(falClientModule, "getServerFalClient").mockReturnValue({subscribe} as never);
+    const submit = async (modelId: string, modality = "auto") => {
+      const response = await agentStreamPost(new Request("http://localhost/api/agent/stream", {
+        method:"POST", body:JSON.stringify({conversationId:"conv-welcome", providerMode:"fal",
+          prompt:"blue cup", modality, modelId}),
+      }));
+      await response.text();
+      return response.status;
+    };
+    expect(await submit("unsupported")).toBe(400);
+    for (const modality of ["video","audio","3d"]) expect(await submit("fal-agent/auto",modality)).toBe(400);
+    expect(subscribe).not.toHaveBeenCalled();
+    await Promise.all([submit("fal-agent/auto"),submit("fal-agent/auto")]);
+    await resetSpendPost();
+    await submit("fal-agent/auto");
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe.mock.calls[0]).toContain("fal-ai/flux/schnell");
+  });
+
   it("triggers local cost approval gate for expensive models and completes after approval (mocked SDK)", async () => {
     process.env.FAL_KEY = ["test", "mocked", "agent", "key", "123456"].join("_");
 
     const mockFalClient = {
-      storage: {
-        upload: vi.fn(async () => "https://v3b.fal.media/files/promoted-upload.png"),
-      },
-      agent: {
-        stream: async function* () {
-          yield {
-            id: "resp_video_1",
-            status: "completed",
-            output: [],
-            error: null,
-            usage: { cost: { currency: "USD", settled: 0.35 } },
-            output_text: "Rendered 5s Kling clip.",
-            artifacts: [
-              {
-                id: "art_vid_1",
-                type: "fal.artifact",
-                kind: "media",
-                media_type: "video",
-                revision: 1,
-                files: [
-                  {
-                    role: "output",
-                    url: "https://v3b.fal.media/files/clip.mp4",
-                    mime_type: "video/mp4",
-                  },
-                ],
-              },
-            ],
-            final_artifacts: [],
-            pending_inputs: [],
-            fal: {
-              conversation_id: "fal_conv_vid",
-              phase: "finished",
-              sequence_number: 1,
-              pending_input_ids: [],
-              final_artifact_ids: ["art_vid_1"],
-              activities: [],
-            },
-          };
-        },
-        responses: {
-          cancel: vi.fn(async () => ({ status: "cancelled" })),
-        },
-      },
+      subscribe: vi.fn(async () => ({ data: { images: [{url:"https://v3b.fal.media/files/result.png"}] } })),
+      agent: { responses: { cancel: vi.fn(async () => ({status:"cancelled"})) } }
     };
     vi.spyOn(falClientModule, "getServerFalClient").mockReturnValue(mockFalClient as never);
 
@@ -239,9 +221,9 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
         body: JSON.stringify({
           conversationId: "conv-welcome",
           providerMode: "fal",
-          prompt: "Generate a 5s cinematic mountain drone video",
-          modelId: "fal-ai/kling-video/v2/master/text-to-video",
-          modality: "video",
+          prompt: "Generate a mountain photo",
+          modelId: "openai/gpt-image-2",
+          modality: "image",
         }),
       })
     );
@@ -255,7 +237,7 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     };
     const pending = snapEvent.snapshot.pendingInputs[0];
 
-    // 2. Approving executes the mocked fal.agent.stream() and generates the video
+    // 2. Approving executes the pinned image endpoint
     const approveRes = await agentAnswerPost(
       new Request("http://localhost/api/agent/answer", {
         method: "POST",
@@ -270,7 +252,7 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
       })
     );
     const approveNdjson = await approveRes.text();
-    expect(approveNdjson).toContain("https://v3b.fal.media/files/clip.mp4");
+    expect(approveNdjson).toContain("https://v3b.fal.media/files/result.png");
 
     // 3. Cancel endpoint calls fal.agent.responses.cancel
     const cancelRes = await agentCancelPost(
@@ -289,7 +271,7 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     expect(studioJson.spendLedger).toHaveLength(0);
   });
 
-  it("streams mocked fal.agent.stream() responses, promotes local uploads, and resumes via /api/agent/answer", async () => {
+  it("promotes uploads for pinned edits and blocks legacy resumes", async () => {
     process.env.FAL_KEY = ["test", "mocked", "agent", "key", "123456"].join("_");
 
     // Stage a local PNG upload before FAL_KEY upload promotion
@@ -305,92 +287,11 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
 
     process.env.FAL_KEY = ["test", "mocked", "agent", "key", "123456"].join("_");
 
-    const waitingSnapshot = {
-      id: "resp_mock_1",
-      status: "in_progress",
-      output: [],
-      error: null,
-      usage: null,
-      output_text: "Select aspect ratio",
-      artifacts: [],
-      final_artifacts: [],
-      pending_inputs: [
-        {
-          id: "req_mock_1",
-          type: "fal.input_request",
-          kind: "clarification",
-          status: "pending",
-          prompt: "Aspect ratio?",
-          questions: [
-            {
-              id: "q1",
-              text: "Aspect ratio",
-              multiple: false,
-              allow_text: false,
-              options: [{ id: "opt_16_9", label: "16:9" }],
-            },
-          ],
-        },
-      ],
-      fal: {
-        conversation_id: "fal_conv_mock",
-        phase: "waiting_for_input",
-        sequence_number: 1,
-        pending_input_ids: ["req_mock_1"],
-        final_artifact_ids: [],
-        activities: [],
-      },
-    };
-
-    const completedSnapshot = {
-      ...waitingSnapshot,
-      status: "completed",
-      output_text: "Generated studio image.",
-      pending_inputs: [],
-      artifacts: [
-        {
-          id: "art_mock_1",
-          type: "fal.artifact",
-          kind: "media",
-          media_type: "image",
-          revision: 1,
-          files: [
-            {
-              role: "output",
-              url: "https://v3b.fal.media/files/mock-result.png",
-              mime_type: "image/png",
-            },
-          ],
-        },
-      ],
-      fal: {
-        ...waitingSnapshot.fal,
-        phase: "finished",
-        sequence_number: 2,
-        pending_input_ids: [],
-        final_artifact_ids: ["art_mock_1"],
-      },
-    };
-
     const storageUploadMock = vi.fn(async () => "https://v3b.fal.media/files/mug-promoted.png");
     const mockFalClient = {
       storage: { upload: storageUploadMock },
-      agent: {
-        stream: async function* () {
-          yield waitingSnapshot;
-        },
-        responses: {
-          answer: async () => ({
-            ...waitingSnapshot,
-            fal: { ...waitingSnapshot.fal, phase: "running" },
-          }),
-          stream: async function* () {
-            yield completedSnapshot;
-          },
-        },
-      },
+      subscribe: vi.fn(async () => ({ data: { images: [{url:"https://v3b.fal.media/files/mock-result.png"}] } }))
     };
-
     vi.spyOn(falClientModule, "getServerFalClient").mockReturnValue(mockFalClient as never);
 
     const streamRes = await agentStreamPost(
@@ -400,7 +301,7 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
           conversationId: "conv-welcome",
           providerMode: "fal",
           prompt: "Restyle attached mug photo",
-          modelId: "fal-ai/flux/dev",
+          modelId: "fal-agent/auto", approvedByUser: true,
           modality: "image",
           attachments: [attachment],
         }),
@@ -409,9 +310,9 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     expect(streamRes.status).toBe(200);
     const ndjson = await streamRes.text();
     expect(storageUploadMock).toHaveBeenCalledTimes(1);
-    expect(ndjson).toContain("resp_mock_1");
-    expect(ndjson).toContain("waiting_for_input");
-
+    expect(ndjson).toContain("mock-result.png");
+    expect(mockFalClient.subscribe).toHaveBeenCalledWith("google/nano-banana-2.1/edit",
+      expect.objectContaining({ input: expect.objectContaining({image_urls:["https://v3b.fal.media/files/mug-promoted.png"]}) }));
     const initLine = JSON.parse(ndjson.trim().split("\n")[0]) as { assistantMessageId: string };
     const answerRes = await agentAnswerPost(
       new Request("http://localhost/api/agent/answer", {
@@ -426,10 +327,7 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
         }),
       })
     );
-    expect(answerRes.status).toBe(200);
-    const answerNdjson = await answerRes.text();
-    expect(answerNdjson).toContain("https://v3b.fal.media/files/mock-result.png");
-    expect(answerNdjson).toContain("Generated studio image.");
+    expect(answerRes.status).toBe(409);
   });
 
   it("GET /api/fal/auth-status classifies missing AGENT preset cleanly without leaking secrets", async () => {

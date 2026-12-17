@@ -108,6 +108,7 @@ export interface ChatMessage {
   activatedSkills?: string[];
   errorDetail?: string;
   retryPayload?: {
+    aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3";
     prompt: string;
     modelId: string;
     modality: CreativeModality;

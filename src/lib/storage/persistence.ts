@@ -60,7 +60,7 @@ function createInitialDatabase(): StudioDatabase {
         id: "msg-welcome",
         role: "assistant",
         content:
-          "Welcome to **GoStudio Creative AI**.\n\nChoose **Local / Free Mode** (Ollama + client canvas tools at INR 0) for zero-cost creative planning, prompt engineering, image adjustments, and video frame capture, or switch to **fal Agent SDK Mode** (`@fal-ai/client`) for cloud image and video generation.",
+          "Welcome to **GoStudio Creative AI**.\n\nChoose **Local / Free Mode** (Ollama + client canvas tools at INR 0) for zero-cost creative planning, prompt engineering, image adjustments, and video frame capture, or switch to **fal Agent SDK Mode** (`@fal-ai/client`) for cloud images and edits. Cloud video, audio and 3D are Version 2.",
         createdAt: now,
         status: "completed",
         modelUsed: "fal-agent/auto",

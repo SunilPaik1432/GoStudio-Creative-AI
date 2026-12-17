@@ -185,7 +185,7 @@ export function ChatWorkspace({
     const currentAttachments = [...attachments];
     const currentUrls = [...referenceUrls];
     const currentArtifactIds = queuedRefineArtifact
-      ? [queuedRefineArtifact.id.replace(/-\d+$/, "")]
+      ? [queuedRefineArtifact.id]
       : [];
     onDraftPromptChange("");
     setAttachments([]);
@@ -650,7 +650,7 @@ export function ChatWorkspace({
                 <div className="flex flex-wrap gap-1">
                   {(
                     [
-                      { id: "auto", label: "Auto", icon: Sparkles },
+                      { id: "auto", label: "Auto (V1 images)", icon: Sparkles },
                       { id: "image", label: "Image", icon: ImageIcon },
                       { id: "video", label: "Video", icon: Video },
                       { id: "audio", label: "Audio", icon: Music },

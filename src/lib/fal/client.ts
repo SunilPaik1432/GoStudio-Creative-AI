@@ -23,7 +23,7 @@ export function getServerFalClient(): FalClient {
     cachedClient = createFalClient({
       credentials: key,
       retry: {
-        maxRetries: 2,
+        maxRetries: 0,
         baseDelay: 500,
         maxDelay: 4000,
       },

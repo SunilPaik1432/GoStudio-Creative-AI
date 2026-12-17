@@ -1,33 +1,30 @@
-# GoStudio Creative AI — Deployment Guide
+# Reviewer deployment
 
-## 1. Local Production Build
+Use one Node server behind HTTPS with a private persistent data directory. Keep the Node port on loopback. Forward the original Host, Origin and Authorization headers, disable shared caching and rate-limit login attempts at the reverse proxy. Avoid public previews and ephemeral filesystems.
 
-```bash
-npm install
-cp .env.example .env.local
-# Add FAL_KEY (with AGENT permission preset) inside .env.local
-npm run build
-npm run start
+1. Keep .env.local on the server only. Set FAL_KEY there only. Never put it in client variables, Docker layers, shell arguments, screenshots or Git.
+2. Set REVIEWER_USER and a dedicated REVIEWER_PASSWORD of at least 20 random ASCII characters. Use a password manager to share only the reviewer login privately. Set REVIEWER_ORIGIN to the exact public HTTPS origin without a trailing slash. Production returns 503 without credentials and 401 on invalid login.
+3. Use GOSTUDIO_DATA_DIR=.data/reviewer for a separate review workspace. Keep the same volume across restarts. Do not copy personal data. The reviewer can modify all projects in this workspace.
+4. Set REVIEWER_GENERATION_LIMIT=5, GOSTUDIO_MAX_GENERATIONS_PER_MINUTE=2, GOSTUDIO_MAX_SESSION_SPEND_USD=1 and GOSTUDIO_DISABLE_PAID_GENERATION=true. Atomic slot files count attempts including failures, across restarts and spend resets. The dollar gate is estimated and resettable. The slot cap is independent.
+5. Run npm run build then npm start -- --hostname 127.0.0.1. Check login at the public origin and verify unauthenticated /api/studio returns 401. Test Local mode first.
+6. Only during an authorized live window set GOSTUDIO_DISABLE_PAID_GENERATION=false and restart. Stop before key expiry on 24 Dec 2026. Disable again and restart. Submit saved evidence by 25 Dec. Rotate credentials and remove access after review.
+
+## Controlled local smoke
+
+Use localhost before configuring the public origin. With the server stopped, load only the reviewer fields in PowerShell and start the production server with paid execution temporarily enabled. Do this only after approval.
+
+```powershell
+Get-Content .env.local | ForEach-Object { if ($_ -match '^(REVIEWER_USER|REVIEWER_PASSWORD)=(.+)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }
+$env:GOSTUDIO_DISABLE_PAID_GENERATION='false'
+npm.cmd start -- --hostname 127.0.0.1
 ```
 
-## 2. Docker & Docker Compose (Zero-Cost Default)
+In another PowerShell window repeat the first line only. Run one command at a time. Check the output and provider billing before the second. Paste a public HTTPS URL for an image you control.
 
-```bash
-# Build and start container without requiring FAL_KEY (paid generation disabled by default)
-docker compose up --build -d
+```powershell
+npm.cmd run smoke:fal -- generate --live
+$image = Read-Host 'Public HTTPS image URL'
+npm.cmd run smoke:fal -- edit --live $image
 ```
 
-- **Build Context Security (`.dockerignore`):** Excludes `.env`, `.env.*`, `.data/`, `node_modules/`, `.next/`, `.git/`, `docs/`, `test-results/`, and `playwright-report/` so local credentials and runtime files never enter the image.
-- **Zero-Spend Safeguard:** Both `Dockerfile` and `compose.yaml` set `GOSTUDIO_DISABLE_PAID_GENERATION=true`, keeping paid cloud generation disabled even when `FAL_KEY` is omitted or unconfigured.
-- **Non-Root Storage:** Runs as `nextjs:nodejs` (`1001:1001`) and exposes `http://localhost:3000` with writable persistent storage at `/app/.data` backed by Docker volume `gostudio_data`.
-- **Host Ollama Connectivity:** Configures `OLLAMA_BASE_URL=http://host.docker.internal:11434` and `extra_hosts: ["host.docker.internal:host-gateway"]` so Linux and Docker Desktop containers can reach Ollama running on the host (`0.0.0.0:11434` or `OLLAMA_HOST=0.0.0.0`).
-- **Automated Verification (`.github/workflows/docker.yml`):** GitHub Actions (`ubuntu-latest`) builds the image, validates `docker compose config`, verifies non-root `nextjs` UID `1001` + clean image filesystem, boots via Docker Compose without `FAL_KEY`, checks `/api/health`, `/api/studio`, `/api/fal/auth-status`, `paid_generation_disabled`, and `/app/.data/studio-db.json` persistence, inspects logs, and runs `docker compose down -v`.
-
-## 3. Vercel / Cloud Deployment
-
-1. Connect the Git repository to Vercel or any Node 22+ container host.
-2. Configure environment variables in the platform dashboard:
-   - `FAL_KEY` (Server-only secret with `AGENT` preset)
-   - `GOSTUDIO_MAX_SESSION_SPEND_USD=10.00`
-   - `GOSTUDIO_APPROVAL_THRESHOLD_USD=0.25`
-3. Note: Serverless deployments with ephemeral filesystems should replace `.data/studio-db.json` with managed Postgres/KV for multi-instance persistence (scoped for Version 2).
+Stop with Ctrl+C and close both shells to discard overrides. Restart with paid generation disabled. The script sends one request per command through the same authenticated server and consumes the same quota.

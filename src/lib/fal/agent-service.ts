@@ -5,7 +5,6 @@ import path from "node:path";
 type AgentClient = FalClient["agent"];
 type AgentRequest = Parameters<AgentClient["stream"]>[0];
 type AgentResponseView = Awaited<ReturnType<AgentClient["run"]>>;
-type AgentAnswer = Parameters<AgentClient["responses"]["answer"]>[1]["answer"];
 type AgentArtifact = AgentResponseView["artifacts"][number];
 type AgentInputRequest = AgentResponseView["pending_inputs"][number];
 type AgentActivity = NonNullable<AgentResponseView["fal"]["activities"]>[number];
@@ -13,9 +12,8 @@ type AgentInputContent = Exclude<AgentRequest["input"], string>[number]["content
 type AgentGenerationTask = keyof NonNullable<
   NonNullable<NonNullable<AgentRequest["fal"]>["generation_settings_overrides"]>["preferredModels"]
 >;
-import { getModelById, selectRecommendedModel } from "@/lib/catalog/models";
+import { getModelById, imageIds } from "@/lib/catalog/models";
 import { evaluateSpendGate, sumCommittedSpend } from "@/lib/cost/budget";
-import { classifyFalAuthError } from "@/lib/fal/auth-status";
 import { getServerFalClient } from "@/lib/fal/client";
 import { getDataDir, getServerEnv, hasFalKey, isPaidGenerationDisabled } from "@/lib/security/env";
 import { validateSafeReferenceUrl } from "@/lib/security/ssrf";
@@ -63,12 +61,39 @@ export interface MappedAgentSnapshot {
   errorDetail?: string;
 }
 
-function mapModalityToTask(modality: CreativeModality, hasImageAttachment: boolean): AgentGenerationTask | null {
-  if (modality === "image") return "text-to-image";
-  if (modality === "video") return hasImageAttachment ? "image-to-video" : "text-to-video";
-  if (modality === "audio") return "sound-effects";
-  if (modality === "3d") return "image-to-3d";
-  return null;
+type RouteInput = Pick<AgentRunInput, "modality" | "modelId" | "prompt" | "attachments" | "referenceUrls" | "inputArtifactIds">;
+
+function imagePreferences(input: RouteInput) {
+  if (!["image","auto"].includes(input.modality) || input.attachments?.some(a => a.kind !== "image") ||
+      (input.modality === "auto" && /\b(video|animation|animate|footage|reel|audio|music|speech|soundtrack|sfx|3d|mesh|glb)\b/i.test(input.prompt))) {
+    throw new Error("Cloud video, audio and 3D require Version 2.");
+  }
+  const edit = Boolean(input.attachments?.length || input.referenceUrls?.length || input.inputArtifactIds?.length);
+  const id = input.modelId === "fal-agent/auto" ? imageIds[edit ? 4 : 0] : input.modelId;
+  const model = imageIds.find(m => m === id);
+  if (!model) throw new Error("Model unavailable in Version 1.");
+  if (model.endsWith("/edit") !== edit) throw new Error("Attach an image for editing and select an edit model or Auto.");
+  return { "text-to-image": model } satisfies Partial<Record<AgentGenerationTask, string>>;
+}
+
+export function resolveImageModel(input: RouteInput) {
+  return imagePreferences(input)["text-to-image"];
+}
+
+async function reserveGeneration() {
+  const cap = Number(process.env.REVIEWER_GENERATION_LIMIT ?? 5);
+  if (!Number.isInteger(cap) || cap < 1 || cap > 100) throw new Error("Generation disabled.");
+  const dir = path.join(getDataDir(), "generation-slots");
+  await fs.mkdir(dir, { recursive: true });
+  for (let n = 0; n < cap; n++) {
+    try {
+      await fs.writeFile(path.join(dir, String(n)), new Date().toISOString(), { flag: "wx" });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error("Reviewer generation limit reached.");
 }
 
 /**
@@ -105,16 +130,8 @@ export function buildFalAgentRequest(input: AgentRunInput): AgentRequest {
     parts.push({ type: "fal.input_artifact", artifact_id: artifactId, revision: 1 });
   }
 
-  const hasImageAttachment = Boolean(
-    input.attachments?.some((a) => a.kind === "image") ||
-      input.referenceUrls?.some((u) => /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u))
-  );
-
-  const taskKey = mapModalityToTask(input.modality, hasImageAttachment);
-  const preferredModels: Partial<Record<AgentGenerationTask, string>> = {};
-  if (input.modelId && input.modelId !== "fal-agent/auto" && taskKey) {
-    preferredModels[taskKey] = input.modelId;
-  }
+  // This SDK version has one image task. The endpoint and input distinguish edits.
+  const preferredModels = imagePreferences(input);
 
   const falConfig: NonNullable<AgentRequest["fal"]> = {
     on_ambiguity: "ask",
@@ -299,7 +316,7 @@ export function mapFalResponseSnapshot(
 
 /**
  * Evaluates cost guardrails & credential availability before calling fal Agent SDK,
- * then streams real AgentResponseView snapshots via fal.agent.stream().
+ * then returns a pinned image result.
  */
 export async function* executeAgentStream(
   input: AgentRunInput,
@@ -308,23 +325,15 @@ export async function* executeAgentStream(
   const db = await readStudioDb();
   const env = getServerEnv();
 
-  const effectiveModel =
-    input.modelId && input.modelId !== "fal-agent/auto"
-      ? getModelById(input.modelId)
-      : selectRecommendedModel({
-          prompt: input.prompt,
-          requestedModality: input.modality,
-          hasImageAttachment: input.attachments?.some((a) => a.kind === "image"),
-          hasVideoAttachment: input.attachments?.some((a) => a.kind === "video"),
-        });
-
+  const endpoint = resolveImageModel(input);
+  const effectiveModel = getModelById(endpoint);
   const currentSpend = sumCommittedSpend(db.spendLedger);
   const spendCheck = evaluateSpendGate({
     estimatedUsd: effectiveModel.estimatedUnitUsd,
     unitDescription: effectiveModel.unitLabel,
     currentSessionSpendUsd: currentSpend,
     policy: {
-      maxSessionSpendUsd: db.settings.maxSessionSpendUsd ?? env.GOSTUDIO_MAX_SESSION_SPEND_USD,
+      maxSessionSpendUsd: Math.min(db.settings.maxSessionSpendUsd ?? Infinity, env.GOSTUDIO_MAX_SESSION_SPEND_USD),
       approvalThresholdUsd: db.settings.requireApprovalForExpensive
         ? db.settings.autoApproveUnderUsd ?? env.GOSTUDIO_APPROVAL_THRESHOLD_USD
         : Number.POSITIVE_INFINITY,
@@ -465,9 +474,18 @@ export async function* executeAgentStream(
     return;
   }
 
+  const references = [
+    ...(input.referenceUrls ?? []),
+    ...(input.inputArtifactIds ?? []).map(id => db.artifacts.find(a =>
+      a.type === "image" && a.id === id)?.url ?? ""),
+  ];
+  if (references.some(url => !url.startsWith("https://") || !validateSafeReferenceUrl(url).valid)) {
+    throw new Error("Select an available image or provide a public HTTPS image URL.");
+  }
+  await reserveGeneration();
   const fal = getServerFalClient();
 
-  // Promote any local staged uploads (/api/uploads/<name>) to fal.storage CDN before invoking fal.agent.stream
+  // Promote any local staged uploads (/api/uploads/<name>) to fal.storage CDN before editing
   const promotedAttachments: MediaAttachment[] = [];
   for (const att of input.attachments ?? []) {
     if (!att.uploadedToFal && att.url.startsWith("/api/uploads/")) {
@@ -490,110 +508,33 @@ export async function* executeAgentStream(
     promotedAttachments.push(att);
   }
 
-  const requestPayload = buildFalAgentRequest({
-    ...input,
-    attachments: promotedAttachments,
-  });
-
-  const beforeImageUrl =
-    input.beforeImageUrl ||
-    promotedAttachments.find((a) => a.kind === "image" && /^https:\/\//i.test(a.url))?.url ||
-    input.referenceUrls?.find((u) => /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u));
-
-  try {
-    for await (const snapshot of fal.agent.stream(requestPayload, {
-      signal,
-      timeoutMs: env.GOSTUDIO_REQUEST_TIMEOUT_MS,
-    })) {
-      yield mapFalResponseSnapshot(snapshot, {
-        conversationId: input.conversationId,
-        projectId: input.projectId,
-        prompt: input.prompt,
-        modelId: effectiveModel.id,
-        beforeImageUrl,
-      });
-    }
-  } catch (err) {
-    const classified = classifyFalAuthError(err);
-    if (classified.state === "permission_denied") {
-      yield {
-        status: "error",
-        phase: "permission_denied",
-        modelUsed: effectiveModel.id,
-        outputText: [
-          `### fal Agent Permission Required (\`AGENT\` Preset)`,
-          ``,
-          classified.message,
-          ``,
-          `**Legitimate resolution steps:**`,
-          `1. Sign in at \`https://fal.ai/agent\` to complete Agent Early Access onboarding, then re-check \`https://fal.ai/dashboard/keys\`.`,
-          `2. If the \`AGENT\` preset is still unavailable on your account, contact \`support@fal.ai\` or apply at \`https://fal.ai/agent-access/claim\`, or email \`careers@email.gostudio.ai\` regarding the assignment.`,
-          `3. Switch to **Local / Free Mode** (top bar or Settings) to continue developing and planning at **INR 0** with local Ollama and canvas tools.`,
-        ].join("\n"),
-        activities: [
-          {
-            id: "auth-denied",
-            label: "fal Agent SDK Authorization",
-            status: "failed",
-            detail: classified.message,
-          },
-        ],
-        artifacts: [],
-        pendingInputs: [],
-        activatedSkills: [],
-        errorDetail: classified.message,
-      };
-      return;
-    }
-    throw err;
+  const urls = [
+    ...promotedAttachments.map(a => a.url),
+    ...references,
+  ];
+  if (urls.some(url => !url.startsWith("https://") || !validateSafeReferenceUrl(url).valid)) {
+    throw new Error("A valid HTTPS image or successful upload is required.");
   }
-}
-
-export async function* answerAndResumeAgentStream(params: {
-  responseId: string;
-  inputRequestId: string;
-  answer: AgentAnswer;
-  conversationId: string;
-  projectId: string;
-  prompt: string;
-  modelId: string;
-  idempotencyKey?: string;
-  signal?: AbortSignal;
-}): AsyncGenerator<MappedAgentSnapshot> {
-  const env = getServerEnv();
-  const fal = getServerFalClient();
-
-  const answered = await fal.agent.responses.answer(
-    params.responseId,
-    {
-      input_request_id: params.inputRequestId,
-      answer: params.answer,
+  const ratio = input.aspectRatio ?? "1:1";
+  const size = {"1:1":"square_hd","16:9":"landscape_16_9","9:16":"portrait_16_9","4:3":"landscape_4_3"}[ratio];
+  // Agent preferences cannot enforce an allowlist. Submit only the pinned endpoint.
+  const result = await fal.subscribe(endpoint, {
+    input: { prompt: input.prompt, num_images: 1,
+      ...(urls.length ? { image_urls: urls } : {}),
+      ...(endpoint.startsWith("google/") ? { aspect_ratio: ratio } :
+        endpoint.startsWith("fal-ai/") ? { image_size: size } : {}),
     },
-    {
-      signal: params.signal,
-      timeoutMs: env.GOSTUDIO_REQUEST_TIMEOUT_MS,
-      idempotencyKey: params.idempotencyKey,
-    }
-  );
-
-  yield mapFalResponseSnapshot(answered, {
-    conversationId: params.conversationId,
-    projectId: params.projectId,
-    prompt: params.prompt,
-    modelId: params.modelId,
-  });
-
-  if (answered.fal.phase !== "finished") {
-    for await (const snapshot of fal.agent.responses.stream(params.responseId, {
-      signal: params.signal,
-      timeoutMs: env.GOSTUDIO_REQUEST_TIMEOUT_MS,
-    })) {
-      yield mapFalResponseSnapshot(snapshot, {
-        conversationId: params.conversationId,
-        projectId: params.projectId,
-        prompt: params.prompt,
-        modelId: params.modelId,
-      });
-    }
-  }
+    abortSignal: signal,
+  }).catch(() => { throw new Error("Image request failed. Check endpoint access and quota before retrying."); });
+  const data = result.data as { images?: { url: string; content_type?: string }[] };
+  const image = data.images?.[0];
+  if (!image || !validateSafeReferenceUrl(image.url).valid) throw new Error("No usable image returned.");
+  yield {
+    status: "completed", phase: "finished", modelUsed: endpoint, outputText: "Generated studio image.",
+    activities: [], pendingInputs: [], activatedSkills: [],
+    artifacts: [{ id: crypto.randomUUID(), title: input.prompt.slice(0,80), type: "image",
+      url: image.url, mimeType: image.content_type, beforeUrl: urls[0], prompt: input.prompt,
+      modelId: endpoint, provider: "fal", createdAt: new Date().toISOString(),
+      conversationId: input.conversationId, projectId: input.projectId }],
+  };
 }

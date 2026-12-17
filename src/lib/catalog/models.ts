@@ -15,37 +15,15 @@ export interface CatalogModel {
   limitations: string[];
 }
 
+
+export const imageIds = ["fal-ai/flux/schnell","fal-ai/flux/dev","google/nano-banana-2.1","openai/gpt-image-2","google/nano-banana-2.1/edit","openai/gpt-image-2/edit"] as const;
+
 export const MODEL_CATALOG: CatalogModel[] = [
   {
-    id: "fal-agent/auto",
-    name: "fal Agent (Auto-Router)",
-    provider: "fal.ai",
-    modality: "auto",
-    capabilities: [
-      "text-to-image",
-      "image-editing",
-      "text-to-video",
-      "image-to-video",
-      "video-editing",
-      "multi-step-planning",
-      "audio",
-      "3d",
-    ],
-    description:
-      "Official fal Agent orchestrator that analyzes intent, selects optimal models, writes prompts, and executes multi-step workflows.",
-    estimatedUnitUsd: 0.05,
-    unitLabel: "estimated per generated step (reasoning covered by fal)",
-    speedTier: "balanced",
-    isAgentAuto: true,
-    recommendedFor: [
-      "Conversational multi-step creative tasks",
-      "Automatic model routing across image, video, audio, and 3D",
-      "Clarifying questions & interactive approvals",
-    ],
-    limitations: [
-      "Requires FAL_KEY with AGENT permission preset",
-      "Final cost depends on the downstream model(s) selected by the agent",
-    ],
+    id: "fal-agent/auto", name: "Auto (V1 images)", provider: "fal.ai", modality: "auto",
+    capabilities: ["text-to-image","image-editing"], description: "Schnell for new images, Nano Banana Edit for image inputs. Cloud video, audio and 3D are Version 2.",
+    estimatedUnitUsd: 0.003, unitLabel: "estimated per draft", speedTier: "fast", isAgentAuto: true,
+    recommendedFor: ["Image generation and edits"], limitations: ["Attach an image for edits"],
   },
   {
     id: "fal-ai/flux/schnell",
@@ -65,7 +43,7 @@ export const MODEL_CATALOG: CatalogModel[] = [
     name: "FLUX.1 Dev",
     provider: "Black Forest Labs",
     modality: "image",
-    capabilities: ["text-to-image", "image-to-image", "style-transfer"],
+    capabilities: ["text-to-image"],
     description: "High-detail 12B parameter open-weights diffusion model with strong prompt adherence.",
     estimatedUnitUsd: 0.025,
     unitLabel: "per megapixel (est.)",
@@ -73,48 +51,17 @@ export const MODEL_CATALOG: CatalogModel[] = [
     recommendedFor: ["Detailed product renders", "Complex scenes", "Style transfer"],
     limitations: ["Slower than Schnell (~6–12s)"],
   },
-  {
-    id: "fal-ai/flux-pro/v1.1",
-    name: "FLUX 1.1 Pro",
-    provider: "Black Forest Labs",
-    modality: "image",
-    capabilities: ["text-to-image", "editorial-photography", "typography"],
-    description: "Flagship commercial-grade image generation with crisp typography and composition.",
-    estimatedUnitUsd: 0.04,
-    unitLabel: "per megapixel (est.)",
-    speedTier: "quality",
-    recommendedFor: ["Hero marketing banners", "Editorial photography", "Poster typography"],
-    limitations: ["Higher per-image cost than Schnell/Dev"],
-  },
-  {
-    id: "fal-ai/birefnet",
-    name: "BiRefNet Background Removal",
-    provider: "fal.ai",
-    modality: "image",
-    capabilities: ["background-removal", "segmentation"],
-    description: "High-precision dichotomous image segmentation preserving fine hair and transparent edges.",
-    estimatedUnitUsd: 0.005,
-    unitLabel: "per image (est.)",
-    speedTier: "fast",
-    recommendedFor: ["E-commerce cutouts", "Transparent PNG subjects", "Compositing prep"],
-    limitations: ["Requires input image attachment or URL"],
-  },
-  {
-    id: "fal-ai/clarity-upscaler",
-    name: "Clarity Upscaler",
-    provider: "fal.ai",
-    modality: "image",
-    capabilities: ["upscale", "detail-enhancement"],
-    description: "High-frequency detail reconstruction upscaler preserving faces and crisp text.",
-    estimatedUnitUsd: 0.03,
-    unitLabel: "per upscale (est.)",
-    speedTier: "balanced",
-    recommendedFor: ["2x–4x print upscaling", "Restoring low-res generations"],
-    limitations: ["Requires input image; latency scales with output megapixels"],
-  },
+  ...imageIds.slice(2).map((id): CatalogModel => ({
+    id, name: (id.startsWith("google") ? "Nano Banana 2.1" : "GPT Image 2") + (id.endsWith("/edit") ? " Edit" : ""),
+    provider: id.split("/")[0], modality: "image",
+    capabilities: [id.endsWith("/edit") ? "image-editing" : "text-to-image"],
+    description: id.endsWith("/edit") ? "Edit attached images" : "Generate from text",
+    estimatedUnitUsd: 0.30, unitLabel: "planning allowance per image", speedTier: "quality",
+    recommendedFor: ["Studio images"], limitations: ["Price unverified"],
+  })),
   {
     id: "fal-ai/kling-video/v2/master/text-to-video",
-    name: "Kling Video",
+    name: "Version 2 - Kling Video",
     provider: "Kuaishou",
     modality: "video",
     capabilities: ["text-to-video", "image-to-video", "cinematic-motion"],
@@ -127,7 +74,7 @@ export const MODEL_CATALOG: CatalogModel[] = [
   },
   {
     id: "fal-ai/veo2",
-    name: "Google Veo",
+    name: "Version 2 - Google Veo",
     provider: "Google DeepMind",
     modality: "video",
     capabilities: ["text-to-video", "image-to-video", "high-coherence"],
@@ -140,7 +87,7 @@ export const MODEL_CATALOG: CatalogModel[] = [
   },
   {
     id: "fal-ai/minimax/video-01",
-    name: "MiniMax Hailuo Video",
+    name: "Version 2 - MiniMax Hailuo Video",
     provider: "MiniMax",
     modality: "video",
     capabilities: ["text-to-video", "image-to-video"],
@@ -153,7 +100,7 @@ export const MODEL_CATALOG: CatalogModel[] = [
   },
   {
     id: "fal-ai/bytedance/seedance/v1/pro",
-    name: "ByteDance Seedance",
+    name: "Version 2 - ByteDance Seedance",
     provider: "ByteDance",
     modality: "video",
     capabilities: ["text-to-video", "image-to-video", "physics-motion"],
@@ -166,7 +113,7 @@ export const MODEL_CATALOG: CatalogModel[] = [
   },
   {
     id: "fal-ai/stable-audio",
-    name: "Stable Audio",
+    name: "Version 2 - Stable Audio",
     provider: "Stability AI",
     modality: "audio",
     capabilities: ["text-to-audio", "sound-effects", "music"],
@@ -179,7 +126,7 @@ export const MODEL_CATALOG: CatalogModel[] = [
   },
   {
     id: "fal-ai/triposr",
-    name: "TripoSR 3D",
+    name: "Version 2 - TripoSR 3D",
     provider: "Tripo AI / Stability",
     modality: "3d",
     capabilities: ["image-to-3d", "mesh-generation"],
@@ -205,6 +152,7 @@ export function selectRecommendedModel(params: {
   hasImageAttachment?: boolean;
   hasVideoAttachment?: boolean;
 }): CatalogModel {
+  if (params.hasImageAttachment) return getModelById(imageIds[4]);
   const lower = params.prompt.toLowerCase();
 
   if (params.requestedModality && params.requestedModality !== "auto") {
@@ -213,10 +161,10 @@ export function selectRecommendedModel(params: {
   }
 
   if (lower.includes("remove background") || lower.includes("cutout") || lower.includes("transparent bg")) {
-    return getModelById("fal-ai/birefnet");
+    return getModelById("google/nano-banana-2.1/edit");
   }
   if (lower.includes("upscale") || lower.includes("4k") || lower.includes("enhance resolution")) {
-    return getModelById("fal-ai/clarity-upscaler");
+    return getModelById("google/nano-banana-2.1/edit");
   }
   if (lower.includes("3d") || lower.includes("mesh") || lower.includes("glb")) {
     return getModelById("fal-ai/triposr");
@@ -238,7 +186,7 @@ export function selectRecommendedModel(params: {
       return getModelById("fal-ai/flux/schnell");
     }
     if (lower.includes("pro") || lower.includes("editorial") || lower.includes("typography")) {
-      return getModelById("fal-ai/flux-pro/v1.1");
+      return getModelById("openai/gpt-image-2");
     }
     return getModelById("fal-ai/flux/dev");
   }

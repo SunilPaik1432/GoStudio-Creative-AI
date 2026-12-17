@@ -4,14 +4,23 @@ import { evaluateSpendGate, sumCommittedSpend } from "@/lib/cost/budget";
 import { buildFalAgentRequest, mapFalResponseSnapshot } from "@/lib/fal/agent-service";
 
 describe("Agent Model Routing & Request Mapping", () => {
+  it("pins Auto and rejects unsupported or mismatched requests", () => {
+    const base = { conversationId:"c", projectId:"p", modelId:"fal-agent/auto", prompt:"poster", modality:"auto" as const };
+    expect(buildFalAgentRequest(base).fal?.generation_settings_overrides?.preferredModels).toEqual({"text-to-image":"fal-ai/flux/schnell"});
+    for (const change of [{prompt:"generate video"}, {modelId:"unknown"}, {modelId:"openai/gpt-image-2/edit"},
+      {modelId:"fal-ai/flux/dev",inputArtifactIds:["a"]}]) {
+      expect(() => buildFalAgentRequest({...base,...change})).toThrow();
+    }
+  });
+
   it("routes prompts to appropriate specialized models", () => {
     expect(
       selectRecommendedModel({ prompt: "Remove background from this sneaker photo" }).id
-    ).toBe("fal-ai/birefnet");
+    ).toBe("google/nano-banana-2.1/edit");
 
     expect(
       selectRecommendedModel({ prompt: "Upscale this portrait to 4K" }).id
-    ).toBe("fal-ai/clarity-upscaler");
+    ).toBe("google/nano-banana-2.1/edit");
 
     expect(
       selectRecommendedModel({ prompt: "Create a 5s cinematic video clip of ocean waves" }).id
@@ -32,7 +41,7 @@ describe("Agent Model Routing & Request Mapping", () => {
       falConversationId: "fal-conv-99",
       projectId: "proj-1",
       prompt: "Restyle this mug with warm studio lighting",
-      modelId: "fal-ai/flux/dev",
+      modelId: "google/nano-banana-2.1/edit",
       modality: "image",
       aspectRatio: "16:9",
       referenceUrls: ["https://v3b.fal.media/files/mug.png"],
@@ -53,7 +62,7 @@ describe("Agent Model Routing & Request Mapping", () => {
       );
     }
     expect(req.fal?.generation_settings_overrides?.preferredModels?.["text-to-image"]).toBe(
-      "fal-ai/flux/dev"
+      "google/nano-banana-2.1/edit"
     );
     expect(req.fal?.skills).toEqual(["product-photography"]);
   });
@@ -130,7 +139,7 @@ describe("Agent Model Routing & Request Mapping", () => {
         conversationId: "conv-local",
         projectId: "proj-default",
         prompt: "Make a poster",
-        modelId: "fal-ai/flux/dev",
+        modelId: "google/nano-banana-2.1/edit",
       }
     );
 

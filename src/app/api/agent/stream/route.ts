@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getModelById } from "@/lib/catalog/models";
-import { executeAgentStream } from "@/lib/fal/agent-service";
+import { executeAgentStream, resolveImageModel } from "@/lib/fal/agent-service";
 import { executeLocalAgentStream } from "@/lib/local/ollama-agent";
 import { getServerEnv, hasFalKey } from "@/lib/security/env";
 import { getGlobalRateLimiter } from "@/lib/security/rate-limit";
@@ -87,6 +87,13 @@ export async function POST(req: Request) {
 
     const db = await readStudioDb();
     const effectiveProviderMode = payload.providerMode ?? db.settings.providerMode ?? "local";
+    if (effectiveProviderMode === "fal") {
+      try {
+        payload.modelId = resolveImageModel(payload);
+      } catch (error) {
+        return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+      }
+    }
     let conversation = db.conversations.find((c) => c.id === payload.conversationId);
     const now = new Date().toISOString();
 
@@ -111,6 +118,7 @@ export async function POST(req: Request) {
       phase: "queued",
       modelUsed: effectiveProviderMode === "local" ? `ollama/${payload.ollamaModel ?? db.settings.ollamaModel}` : payload.modelId,
       retryPayload: {
+        aspectRatio: payload.aspectRatio,
         prompt: payload.prompt,
         modelId: payload.modelId,
         modality: payload.modality,

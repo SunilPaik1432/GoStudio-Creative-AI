@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { getDataDir, hasFalKey } from "@/lib/security/env";
+import { getDataDir } from "@/lib/security/env";
 import { validateUploadedMedia } from "@/lib/security/upload-validation";
-import { getServerFalClient } from "@/lib/fal/client";
 import type { MediaAttachment } from "@/lib/types/studio";
 
 export async function POST(req: Request) {
@@ -38,20 +37,8 @@ export async function POST(req: Request) {
       JSON.stringify({ mimeType: file.type, originalName: validation.safeName })
     );
 
-    let publicUrl = `/api/uploads/${encodeURIComponent(storedName)}`;
-    let uploadedToFal = false;
-
-    if (hasFalKey()) {
-      try {
-        const fal = getServerFalClient();
-        const blob = new Blob([bytes], { type: file.type });
-        publicUrl = await fal.storage.upload(blob);
-        uploadedToFal = true;
-      } catch {
-        // Keep safe local preview URL if fal storage upload fails transiently
-        uploadedToFal = false;
-      }
-    }
+    const publicUrl = `/api/uploads/${encodeURIComponent(storedName)}`;
+    const uploadedToFal = false;
 
     const attachment: MediaAttachment = {
       id,

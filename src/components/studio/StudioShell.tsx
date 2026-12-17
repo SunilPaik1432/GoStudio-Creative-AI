@@ -921,7 +921,7 @@ export function StudioShell() {
                 pushToast(
                   nextMode === "local"
                     ? "Switched to Local / Free Mode (INR 0)"
-                    : "Switched to fal Agent SDK Mode",
+                    : "V1 images and edits. Cloud video, audio and 3D in Version 2.",
                   "info"
                 );
               }}
@@ -936,7 +936,7 @@ export function StudioShell() {
               ) : (
                 <>
                   <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span className="hidden sm:inline">fal Agent</span>
+                  <span className="hidden sm:inline">fal V1 images</span>
                 </>
               )}
             </button>
@@ -1051,6 +1051,7 @@ export function StudioShell() {
                   queuedRefineArtifact={queuedRefineArtifact}
                   onClearQueuedRefineArtifact={() => setQueuedRefineArtifact(null)}
                   onRefineArtifact={(art) => {
+                    if (art.type === "image") setSelectedModelId("fal-agent/auto");
                     setQueuedRefineArtifact(art);
                     setActiveView("chat");
                   }}
@@ -1098,6 +1099,7 @@ export function StudioShell() {
                   projects={data.projects}
                   onPreview={setLightboxArtifact}
                   onRefine={(art) => {
+                    if (art.type === "image") setSelectedModelId("fal-agent/auto");
                     setQueuedRefineArtifact(art);
                     setActiveView("chat");
                   }}
