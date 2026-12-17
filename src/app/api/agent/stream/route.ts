@@ -1,7 +1,10 @@
+import {checkpoint} from "@/lib/workflow";
+import { createHash } from "node:crypto";
+import { remainingUsd } from "@/lib/cost/limits";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getModelById } from "@/lib/catalog/models";
-import { executeAgentStream, resolveImageModel } from "@/lib/fal/agent-service";
+import { checkpointAgent, agentFailure, executeAgentStream, resolveImageModel } from "@/lib/fal/agent-service";
 import { executeLocalAgentStream } from "@/lib/local/ollama-agent";
 import { getServerEnv, hasFalKey } from "@/lib/security/env";
 import { getGlobalRateLimiter } from "@/lib/security/rate-limit";
@@ -21,10 +24,11 @@ const AttachmentSchema = z.object({
 });
 
 const StreamRequestSchema = z.object({
+  requestId: z.string().uuid().optional(),
   conversationId: z.string().trim().min(1),
   projectId: z.string().trim().min(1).default("proj-default"),
   prompt: z.string().trim().min(1).max(6000),
-  providerMode: z.enum(["local", "fal"]).optional(),
+  providerMode: z.enum(["local", "fal", "agent"]).optional(),
   ollamaModel: z.string().trim().min(1).max(80).optional(),
   modelId: z.string().trim().min(1).default("fal-agent/auto"),
   modality: z.enum(["auto", "image", "video", "audio", "3d"]).default("auto"),
@@ -46,7 +50,7 @@ function buildAutoTitle(prompt: string): string {
 
 export async function POST(req: Request) {
   try {
-    const clientIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local-client";
+    const clientIp = "studio";
     const limiter = getGlobalRateLimiter();
     const rateDecision = limiter.check(clientIp);
     if (!rateDecision.allowed) {
@@ -87,7 +91,7 @@ export async function POST(req: Request) {
 
     const db = await readStudioDb();
     const effectiveProviderMode = payload.providerMode ?? db.settings.providerMode ?? "local";
-    if (effectiveProviderMode === "fal") {
+    if (effectiveProviderMode !== "local") {
       try {
         payload.modelId = resolveImageModel(payload);
       } catch (error) {
@@ -118,6 +122,7 @@ export async function POST(req: Request) {
       phase: "queued",
       modelUsed: effectiveProviderMode === "local" ? `ollama/${payload.ollamaModel ?? db.settings.ollamaModel}` : payload.modelId,
       retryPayload: {
+        skills: payload.skills, durationSec: payload.durationSec,
         aspectRatio: payload.aspectRatio,
         prompt: payload.prompt,
         modelId: payload.modelId,
@@ -130,9 +135,15 @@ export async function POST(req: Request) {
     };
 
     const selectedModel = getModelById(payload.modelId);
-    const jobId = `job-${Date.now().toString(36)}`;
+    const jobId = crypto.randomUUID();
+    assistantMsg.jobId = jobId;
     const job: GenerationJob = {
       id: jobId,
+      requestId: payload.requestId,
+      fingerprint: createHash("sha256").update(JSON.stringify([
+        payload.projectId,effectiveProviderMode,payload.modelId,payload.prompt,payload.modality,
+        payload.aspectRatio,payload.attachments.map(a=>a.url),validatedUrls,payload.inputArtifactIds,payload.skills,
+      ])).digest("hex"),
       conversationId: payload.conversationId,
       projectId: payload.projectId,
       title: buildAutoTitle(payload.prompt),
@@ -146,7 +157,31 @@ export async function POST(req: Request) {
       updatedAt: now,
     };
 
+    const env = getServerEnv();
+    let refusal = "";
     await updateStudioDb((current) => {
+      const thread=current.conversations.find(c=>c.id===payload.conversationId);
+      if(thread?.workflow?.steps.some(s=>s.id===payload.requestId)){
+        const point=checkpoint(thread);
+        if(point?.state!=="ready"||point.step.id!==payload.requestId||thread.workflow.provider!==effectiveProviderMode||
+           thread.projectId!==payload.projectId||point.step.prompt.replaceAll("{{previous}}","the previous image")!==payload.prompt||
+           point.source!==payload.inputArtifactIds[0]){
+          refusal="Workflow step is blocked or already submitted.";
+          return;
+        }
+        assistantMsg.workflowStep=point.step.id;
+      }
+      if(current.jobs.some(j=>(job.requestId && j.requestId === job.requestId) ||
+        (j.fingerprint === job.fingerprint && (j.status==="running" || j.status==="waiting_for_input")
+          && (j.providerUsed==="agent"||Date.now()-Date.parse(j.createdAt)<env.GOSTUDIO_REQUEST_TIMEOUT_MS)))){
+        refusal="Duplicate request. Check the original job.";
+        return;
+      }
+      if(effectiveProviderMode!=="local" && hasFalKey() &&
+          job.estimatedUsd>remainingUsd(current)+1e-9){
+        refusal="Insufficient session budget including pending jobs.";
+        return;
+      }
       let target = current.conversations.find((c) => c.id === payload.conversationId);
       if (!target) {
         target = {
@@ -175,14 +210,16 @@ export async function POST(req: Request) {
       conversation = target;
     });
 
-    const env = getServerEnv();
+    if(refusal) return NextResponse.json({error:refusal},{status:409});
     const abortController = new AbortController();
+    req.signal.addEventListener("abort",()=>abortController.abort(),{once:true});
     const timeoutHandle = setTimeout(() => abortController.abort(), env.GOSTUDIO_REQUEST_TIMEOUT_MS);
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         const emit = (event: Record<string, unknown>) => {
+          if(req.signal.aborted) return;
           controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
         };
 
@@ -238,14 +275,23 @@ export async function POST(req: Request) {
                     inputArtifactIds: payload.inputArtifactIds,
                     beforeImageUrl,
                     skills: payload.skills,
-                    approvedByUser: payload.approvedByUser,
+                    requestId:payload.requestId,
+                    useAgent: effectiveProviderMode === "agent",
+                    approvedByUser: effectiveProviderMode === "fal" && payload.approvedByUser,
                     reviewBeforeGenerating: payload.reviewBeforeGenerating,
                   },
                   abortController.signal
                 );
 
           for await (const snapshot of streamIterator) {
+            for(const art of snapshot.artifacts) {
+              art.estimatedCostUsd = job.estimatedUsd;
+              art.beforeUrl ??= payload.attachments[0]?.url ?? beforeImageUrl;
+            }
             latestSnapshot = snapshot;
+            if (effectiveProviderMode === "agent") {
+              await checkpointAgent(payload.conversationId, assistantMsgId, snapshot);
+            }
             emit({
               type: "snapshot",
               assistantMessageId: assistantMsgId,
@@ -297,13 +343,13 @@ export async function POST(req: Request) {
               }
             }
             if (
-              effectiveProviderMode === "fal" &&
+              effectiveProviderMode !== "local" &&
               latestSnapshot &&
               latestSnapshot.status === "completed" &&
-              hasFalKey()
+              hasFalKey() && !current.spendLedger.some(r=>r.id===assistantMsgId)
             ) {
               current.spendLedger.unshift({
-                id: `sp-${Date.now().toString(36)}`,
+                id: assistantMsgId,
                 conversationId: payload.conversationId,
                 modelId: latestSnapshot.modelUsed,
                 modality: payload.modality === "auto" ? "agent" : payload.modality,
@@ -318,12 +364,13 @@ export async function POST(req: Request) {
           emit({ type: "done", assistantMessageId: assistantMsgId });
         } catch (err) {
           const message =
-            err instanceof Error ? err.message : "Unexpected error communicating with fal Agent SDK.";
+            effectiveProviderMode === "agent" ? agentFailure(err) : err instanceof Error ? err.message : "Unexpected error communicating with fal Agent SDK.";
 
           await updateStudioDb((current) => {
             const conv = current.conversations.find((c) => c.id === payload.conversationId);
             const msg = conv?.messages.find((m) => m.id === assistantMsgId);
             const trackedJob = current.jobs.find((j) => j.id === jobId);
+            if (msg?.phase==="cancelled")return;
             if (msg) {
               msg.status = "error";
               msg.phase = "failed";
@@ -331,7 +378,7 @@ export async function POST(req: Request) {
               msg.errorDetail = message;
             }
             if (trackedJob) {
-              trackedJob.status = "failed";
+              trackedJob.status = msg?.falResponseId ? "running" : req.signal.aborted ? "cancelled" : "failed";
               trackedJob.errorMessage = message;
               trackedJob.updatedAt = new Date().toISOString();
             }
@@ -344,7 +391,7 @@ export async function POST(req: Request) {
           });
         } finally {
           clearTimeout(timeoutHandle);
-          controller.close();
+          if(!req.signal.aborted) controller.close();
         }
       },
     });

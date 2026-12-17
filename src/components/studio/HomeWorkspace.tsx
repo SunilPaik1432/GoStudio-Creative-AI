@@ -62,6 +62,7 @@ export function HomeWorkspace({
   onRunSkill,
   onToast,
 }: HomeWorkspaceProps) {
+  const [welcome,setWelcome]=useState(()=>{try{return !localStorage.getItem("go:onboarded");}catch{return true;}});
   const [prompt, setPrompt] = useState("");
   const [modelId, setModelId] = useState("fal-agent/auto");
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
@@ -102,14 +103,14 @@ export function HomeWorkspace({
   return (
     <div className="min-h-full">
       {/* Studio Hero Stage */}
-      <section className="studio-dot-grid border-b border-[var(--border-color)] px-5 py-12 md:px-10 md:py-16">
+      <section className="studio-hero border-b border-[var(--border-color)] px-5 py-12 md:px-10 md:py-16">
         <div className="mx-auto max-w-4xl text-center">
           <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[var(--border-color)] bg-[var(--bg-elevated)] px-3.5 py-1 text-xs text-[var(--text-secondary)]">
             <GoStudioMark className="h-4 w-4 text-[var(--text-primary)]" />
             <span>
               {providerMode === "local"
                 ? `Local / Free Studio • ${auth.ollamaReachable ? ollamaModel : "Planner"} • INR 0`
-                : "fal Agent SDK Studio"}
+                : providerMode === "agent" ? "fal Agent SDK Studio" : "fal Direct Studio"}
             </span>
           </div>
 
@@ -121,6 +122,11 @@ export function HomeWorkspace({
             live canvas, inspect video frames, and orchestrate fal Agent workflows.
           </p>
 
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {["A minimalist product photo in morning light","A botanical editorial cover","An architectural study at dusk"].map((text,i)=>
+              <button key={text} onClick={()=>setPrompt(text)} className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs hover:border-[var(--accent)]">
+                {["Product photo","Editorial cover","Architecture"][i]}</button>)}
+          </div>
           {/* Prominent Hero Composer */}
           <form
             onSubmit={handleSubmit}
@@ -195,7 +201,7 @@ export function HomeWorkspace({
                     onChange={(e) => setModelId(e.target.value)}
                     className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs"
                   >
-                    {models.map((m) => (
+                    {models.filter(m=>m.isAgentAuto||m.modality==="image").map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
                       </option>
@@ -214,6 +220,17 @@ export function HomeWorkspace({
               </button>
             </div>
           </form>
+          <div className="mx-auto mt-6 grid max-w-2xl gap-2 text-left sm:grid-cols-3">
+            {([["workspace","Brand kit","Add a palette and logo"],["director","Creative studios","Start a campaign or shot list"],["media-lab","Media studio","Explore video, sound and 3D"]] as const).map(([view,title,hint],i)=>
+              <button key={view} onClick={()=>onOpenView(view)} className="studio-card rounded-2xl p-4">
+                <span className="studio-kicker">0{i+1}</span><strong className="mt-2 block text-sm">{title}</strong>
+                <span className="mt-1 block text-xs text-[var(--text-secondary)]">{hint}</span>
+              </button>)}
+          </div>
+          {welcome&&<div className="mx-auto mt-5 flex max-w-2xl items-center gap-3 rounded-xl bg-[var(--accent-soft)] px-4 py-3 text-left text-xs">
+            <p className="flex-1">Start in Local to plan for free. Cloud generation can incur charges. Use Ctrl+K to find any workspace or saved project.</p>
+            <button className="font-semibold underline" onClick={()=>{setWelcome(false);try{localStorage.setItem("go:onboarded","1");}catch{}}}>Got it</button>
+          </div>}
         </div>
       </section>
 

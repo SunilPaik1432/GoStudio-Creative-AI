@@ -1,4 +1,6 @@
 // @vitest-environment node
+import {checkpoint} from "@/lib/workflow";
+import {readStudioDb,updateStudioDb} from "@/lib/storage/persistence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -7,7 +9,8 @@ import { GET as getHealth } from "@/app/api/health/route";
 import { GET as getAuthStatus } from "@/app/api/fal/auth-status/route";
 import { GET as getCapabilities } from "@/app/api/fal/capabilities/route";
 import { POST as validateUrlPost } from "@/app/api/validate-url/route";
-import { POST as createProjectPost } from "@/app/api/projects/route";
+import {emptyWorkspace} from "@/lib/workspace";
+import { PATCH as patchProject, POST as createProjectPost } from "@/app/api/projects/route";
 import {
   POST as createConversationPost,
   PATCH as patchConversation,
@@ -182,6 +185,139 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     expect(badRes.status).toBe(400);
   });
 
+  it("serializes workspace autosave and persists linked canvas versions", async()=>{
+    const patch=(data:object)=>patchProject(new Request("http://localhost/api/projects",{
+      method:"PATCH",body:JSON.stringify({projectId:"proj-default",...data})}));
+    const upload=async()=>{
+      const form=new FormData();
+      form.append("file",new File([Uint8Array.of(137,80,78,71,13,10,26,10,0)],"image.png",{type:"image/png"}));
+      return (await (await uploadPost(new Request("http://localhost",{method:"POST",body:form}))).json()).attachment.url;
+    };
+    const asset={title:"hero",url:await upload(),mimeType:"image/png"};
+    const original=(await (await patch({asset})).json()).artifact;
+    const workspace={...emptyWorkspace,colors:"#114455",logos:[original.id],mood:[original.id],
+      folders:[{name:"Campaign",assets:[original.id]}],recipes:[{name:"Launch",steps:"Intro\nReveal"}]};
+    const edit={...asset,url:await upload(),beforeUrl:asset.url,width:500,height:500};
+    const responses=await Promise.all([patch({workspace}),patch({asset:edit})]);
+    expect(responses.every(r=>r.ok)).toBe(true);
+    const db=await (await getStudio()).json();
+    expect(db.projects[0].workspace).toEqual(workspace);
+    expect(db.artifacts[0].beforeUrl).toBe(asset.url);
+    expect(db.artifacts).toHaveLength(2);
+    process.env.FAL_KEY = crypto.randomUUID();
+    const storage={upload:vi.fn().mockResolvedValue("https://v3b.fal.media/files/version.png")};
+    const subscribe=vi.fn().mockResolvedValue({data:{images:[{url:"https://v3b.fal.media/files/result.png"}]}});
+    vi.spyOn(falClientModule,"getServerFalClient").mockReturnValue({storage,subscribe} as never);
+    const generated=await agentStreamPost(new Request("http://localhost",{
+      method:"POST",body:JSON.stringify({prompt:"make a variation",approvedByUser:true,
+        providerMode:"fal",conversationId:"conv-welcome",inputArtifactIds:[db.artifacts[0].id]})}));
+    expect(await generated.text()).toContain("result.png");
+    expect(storage.upload).toHaveBeenCalledOnce();
+    expect(subscribe.mock.calls[0][1].input.image_urls).toEqual(["https://v3b.fal.media/files/version.png"]);
+    expect((await patch({asset:{...asset,url:"https://example.com/no.png"}})).status).toBe(400);
+  });
+
+  it("reserves concurrent budget and rejects in-flight duplicates and replayed request IDs", async()=>{
+    vi.stubEnv("GOSTUDIO_MAX_SESSION_SPEND_USD","0.003");
+    process.env.FAL_KEY=crypto.randomUUID();
+    let finish!:()=>void;
+    const wait=new Promise<void>(resolve=>{finish=resolve;});
+    const subscribe=vi.fn(async()=>{await wait;return {data:{images:[{url:"https://v3b.fal.media/files/a.png"}]}};});
+    vi.spyOn(falClientModule,"getServerFalClient").mockReturnValue({subscribe} as never);
+    const requestId=crypto.randomUUID();
+    const post=(prompt:string,id=crypto.randomUUID())=>agentStreamPost(new Request("http://localhost",{
+      method:"POST",body:JSON.stringify({prompt,requestId:id,providerMode:"fal",conversationId:"conv-welcome"})}));
+    const initial=await post("Product",requestId);
+    try {
+      expect((await post("Product")).status).toBe(409);
+      expect(await (await post("Second")).text()).toContain("budget");
+    } finally {finish();}
+    await initial.text();
+    await resetSpendPost();
+    expect((await post("Product",requestId)).status).toBe(409);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("continues an approved Agent workflow from durable checkpoints without duplicate billing",async()=>{
+    process.env.FAL_KEY=crypto.randomUUID();
+    const steps=[{id:crypto.randomUUID(),prompt:"hero"},{id:crypto.randomUUID(),prompt:"edit {{previous}}"}];
+    const model="fal-agent/auto";
+    const workflow={steps,model,ratio:"1:1",provider:"agent"};
+    const post=(body:object)=>new Request("http://localhost",{method:"POST",body:JSON.stringify(body)});
+    const {conversation}=await (await createConversationPost(post({workflow}))).json();
+    const conversationId=conversation.id;
+    const read=async()=> (await readStudioDb()).conversations.find(c=>c.id===conversationId)!;
+    const view={id:"resp",status:"in_progress",fal:{conversation_id:"remote",phase:"running"},pending_inputs:[],artifacts:[]};
+    const responses={
+      create:vi.fn().mockResolvedValueOnce({...view,pending_inputs:[{kind:"approval",id:"ask",prompt:"Proceed?",status:"pending",accepted_answers:["approve","reject"]}]})
+        .mockResolvedValue({...view,id:"next",status:"completed"}),
+      answer:vi.fn().mockResolvedValue({...view,status:"completed",artifacts:[{id:"asset",media_type:"image",
+        files:[{url:"https://v3.fal.media/a.png",mime_type:"image/png"}]}]})
+    };
+    vi.spyOn(falClientModule,"getServerFalClient").mockReturnValue({agent:{models:{listAgentModels:vi.fn()},responses}} as never);
+    const submit=(i:number)=>agentStreamPost(post({conversationId,requestId:steps[i].id,
+      prompt:steps[i].prompt.replace("{{previous}}","the previous image"),providerMode:"agent",inputArtifactIds:i?["asset-0"]:[]}));
+    expect((await submit(1)).status).toBe(409);
+    await (await submit(0)).text();
+    const msg=(await read()).messages.at(-1)!;
+    expect(checkpoint(await read())?.state).toBe("waiting_for_input");
+    const approve=async(m:typeof msg)=>{
+      const p=m.pendingInputs![0];
+      return (await agentAnswerPost(post({conversationId,assistantMessageId:m.id,responseId:p.responseId,inputRequestId:p.inputRequestId,kind:"approval",decision:"approve"}))).text();
+    };
+    await approve(msg);
+    expect(checkpoint(await read())).toMatchObject({state:"ready",index:1,source:"asset-0"});
+    await (await submit(1)).text();
+    await approve((await read()).messages.at(-1)!);
+    expect(checkpoint(await read())?.state).toBe("complete");
+    expect((await submit(1)).status).toBe(409);
+    expect(responses.create).toHaveBeenCalledTimes(2);
+    expect((await readStudioDb()).spendLedger).toHaveLength(2);
+  });
+
+  it("recovers an interrupted Agent response, answers approval and reuses context offline", async () => {
+    process.env.FAL_KEY = crypto.randomUUID();
+    const view = { id: "resp1", status: "in_progress", artifacts: [], pending_inputs: [],
+      output: [{ type: "fal.operation", id: "op", name: "render", progress: { completed: 1, total: 3 } }],
+      fal: { conversation_id: "remote1", phase: "running" } };
+    const responses = {
+      create: vi.fn().mockResolvedValue(view),
+      stream: vi.fn(async function* () { yield view; throw new Error("private details"); }),
+      retrieve: vi.fn().mockResolvedValue({ ...view, pending_inputs: [
+        { kind: "approval", id: "check", prompt: "Proceed?", status: "pending" }] }),
+      answer: vi.fn().mockResolvedValue({ ...view, status: "completed", output_text: "done rendering" }),
+    };
+    const models = { listAgentModels: vi.fn().mockResolvedValue([]) };
+    vi.spyOn(falClientModule, "getServerFalClient").mockReturnValue({ agent: { responses, models } } as never);
+    const conversationId = "conv-welcome";
+    const post = (data: object) => new Request("http://localhost/", { method: "POST",
+      body: JSON.stringify({ conversationId, ...data }) });
+    const start = async (prompt="cup") => (await agentStreamPost(post({ providerMode: "agent", prompt }))).text();
+    const result = await start();
+    expect(result).toContain("1/3");
+    expect(result).not.toContain("private details");
+    const { assistantMessageId } = JSON.parse(result.split("\n")[0]);
+    const reply = async (kind: string, responseId = "resp1") => agentAnswerPost(post({
+      assistantMessageId, responseId, kind, decision: "approve", inputRequestId: "check" }));
+    expect((await reply("resume","unknown")).status).toBe(409);
+    expect(await (await reply("resume")).text()).toContain("Proceed?");
+    responses.answer.mockResolvedValueOnce({ ...view, pending_inputs: [
+      { kind: "question", id: "color", prompt: "Choose", status: "pending",
+        questions: [{ id: "q", text: "Color?", options: [] }] }] });
+    expect(await (await reply("approval")).text()).toContain("Color?");
+    const answered = await agentAnswerPost(post({ assistantMessageId, responseId: "resp1",
+      inputRequestId: "color", kind: "answers", answers: [{ question_id: "q", text: "blue" }] }));
+    expect(await answered.text()).toContain("done rendering");
+    expect((await reply("approval")).status).toBe(409);
+    expect(responses.create).toHaveBeenCalledTimes(1);
+    await start();
+    expect(responses.create.mock.calls[1][0].conversation).toBe("remote1");
+    models.listAgentModels.mockRejectedValueOnce({ status: 403 });
+    expect(await start()).toContain("Duplicate request");
+    expect(await start("another product")).toContain("Access denied");
+    expect(responses.create).toHaveBeenCalledTimes(2);
+  });
+
   it("blocks unsupported requests and caps concurrent attempts even after a spend reset", async () => {
     vi.stubEnv("REVIEWER_GENERATION_LIMIT", "1");
     process.env.FAL_KEY = ["mock","offline","only"].join("_");
@@ -254,6 +390,10 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     const approveNdjson = await approveRes.text();
     expect(approveNdjson).toContain("https://v3b.fal.media/files/result.png");
 
+    const unknown=await agentCancelPost(new Request("http://localhost",{method:"POST",body:JSON.stringify({responseId:"unknown"})}));
+    expect(unknown.status).toBe(404);
+    expect(mockFalClient.agent.responses.cancel).not.toHaveBeenCalled();
+    await updateStudioDb(db=>{db.conversations[0].messages.push({id:"test-cancel",role:"assistant",content:"",createdAt:new Date().toISOString(),providerUsed:"agent",status:"streaming",falResponseId:"resp_video_1"});});
     // 3. Cancel endpoint calls fal.agent.responses.cancel
     const cancelRes = await agentCancelPost(
       new Request("http://localhost/api/agent/cancel", {
@@ -369,5 +509,27 @@ describe("Integration: Studio API Routes (Mocked/Local Storage)", () => {
     const ndjson = await res.text();
     expect(ndjson).toContain("paid_generation_disabled");
     expect(ndjson).toContain("GOSTUDIO_DISABLE_PAID_GENERATION=true");
+  });
+});
+
+describe("Release hardening",()=>{
+  it("keeps reviewer storage separate and retains UTC spend across session resets",async()=>{
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),"studio-release-"));
+    try{
+      vi.stubEnv("GOSTUDIO_DATA_DIR",dir);
+      vi.stubEnv("REVIEWER_USER","first");
+      vi.stubEnv("GOSTUDIO_MAX_DAILY_SPEND_USD","1");
+      await updateStudioDb(db=>{
+        db.projects[0].name="Private project";
+        db.spendLedger.push({id:"sp",conversationId:"c",modelId:"m",estimatedUsd:1,status:"charged",createdAt:new Date().toISOString(),modality:"image"});
+      });
+      await resetSpendPost();
+      vi.stubEnv("REVIEWER_USER","second");
+      expect((await readStudioDb()).projects[0].name).not.toBe("Private project");
+      vi.stubEnv("REVIEWER_USER","first");
+      const result=await (await getStudio()).json();
+      expect(result.projects[0].name).toBe("Private project");
+      expect(result.analytics.remainingBudgetUsd).toBe(0);
+    }finally{vi.unstubAllEnvs();await fs.rm(dir,{recursive:true,force:true});}
   });
 });

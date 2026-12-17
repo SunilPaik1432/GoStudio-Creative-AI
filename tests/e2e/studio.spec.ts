@@ -23,7 +23,8 @@ test.describe("GoStudio Creative AI — Redesigned Studio E2E", () => {
       await page.getByRole("button", { name: label, exact: true }).click();
     };
 
-    await page.request.patch("/api/settings", { data: { theme: "dark" } });
+    const reset=await page.request.patch("/api/settings",{headers:{origin:new URL(testInfo.project.use.baseURL!).origin},data:{theme:"dark",providerMode:"local"}});
+    expect(reset.ok()).toBe(true);
     await page.goto("/");
 
     // 1. Dedicated Home Screen & provider-specific model selection
@@ -34,13 +35,13 @@ test.describe("GoStudio Creative AI — Redesigned Studio E2E", () => {
     const homeModelSelect = page.getByLabel("Home model selector");
     await expect(homeModelSelect).toContainText(/Ollama|Local Planner/i);
     await page.getByRole("button", { name: "Switch execution provider mode" }).click();
-    await expect(homeModelSelect).toContainText(/fal Agent/i);
+    await expect(homeModelSelect).toContainText(/FLUX/i);
     await page.getByRole("button", { name: "Switch execution provider mode" }).click();
     await expect(homeModelSelect).toContainText(/Ollama|Local Planner/i);
 
     if (!isMobile) {
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.screenshot({ path: "docs/screenshots/redesign-home-dark.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-home-dark.png") });
     }
 
     // 2. All 4 Themes on Home
@@ -48,19 +49,19 @@ test.describe("GoStudio Creative AI — Redesigned Studio E2E", () => {
     await themeBtn.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-home-light.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-home-light.png") });
     }
 
     await themeBtn.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "aurora");
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-home-aurora.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-home-aurora.png") });
     }
 
     await themeBtn.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "neon");
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-home-neon.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-home-neon.png") });
     }
 
     await themeBtn.click();
@@ -85,28 +86,28 @@ test.describe("GoStudio Creative AI — Redesigned Studio E2E", () => {
     await expect(page.getByText("Done").first()).toBeVisible({ timeout: 30000 });
 
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-chat.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-chat.png") });
     } else {
-      await page.screenshot({ path: "docs/screenshots/redesign-mobile.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-mobile.png") });
     }
 
     // 4. Image Studio, Video Studio, Library, Skills, Projects, Queue, Settings
     await navTo("Image");
     await expect(page.getByRole("heading", { name: "Image Studio" })).toBeVisible();
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-image.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-image.png") });
     }
 
     await navTo("Video");
     await expect(page.getByRole("heading", { name: "Video Studio" })).toBeVisible();
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-video.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-video.png") });
     }
 
     await navTo("Library");
     await expect(page.getByRole("heading", { name: "Media Library" })).toBeVisible();
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-library.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-library.png") });
     }
 
     await navTo("Skills");
@@ -121,7 +122,7 @@ test.describe("GoStudio Creative AI — Redesigned Studio E2E", () => {
     await navTo("Settings");
     await expect(page.getByRole("heading", { name: /Provider & Authentication Status/i })).toBeVisible();
     if (!isMobile) {
-      await page.screenshot({ path: "docs/screenshots/redesign-settings.png" });
+      await page.screenshot({ path: testInfo.outputPath("redesign-settings.png") });
     }
 
     // 5. Command Palette + History Drawer on desktop
@@ -136,7 +137,12 @@ test.describe("GoStudio Creative AI — Redesigned Studio E2E", () => {
   });
 
   test("verifies responsive layout across all 6 viewports without overflow", async ({ page }, testInfo) => {
-    if (testInfo.project.name === "mobile-chrome") return;
+    if (testInfo.project.name === "mobile-chrome") {
+      await page.goto("/");
+      await expect(page.getByLabel("Home creative prompt")).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true);
+      return;
+    }
     await page.goto("/");
 
     for (const vp of VIEWPORTS) {

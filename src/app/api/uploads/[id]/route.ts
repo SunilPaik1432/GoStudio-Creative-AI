@@ -32,7 +32,7 @@ export async function GET(
       headers: {
         "Content-Type": meta.mimeType || "application/octet-stream",
         "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch {

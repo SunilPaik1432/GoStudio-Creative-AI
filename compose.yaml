@@ -4,9 +4,14 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - NODE_ENV=production
+      - REVIEWER_USER=${REVIEWER_USER:?Set REVIEWER_USER}
+      - REVIEWER_PASSWORD=${REVIEWER_PASSWORD:?Set REVIEWER_PASSWORD}
+      - REVIEWER_ORIGIN=${REVIEWER_ORIGIN:-http://127.0.0.1:3000}
+      - REVIEWER_GENERATION_LIMIT=${REVIEWER_GENERATION_LIMIT:-5}
+      - GOSTUDIO_MAX_DAILY_SPEND_USD=${GOSTUDIO_MAX_DAILY_SPEND_USD:-10}
       - PORT=3000
       - HOSTNAME=0.0.0.0
       - GOSTUDIO_DISABLE_PAID_GENERATION=true
@@ -20,18 +25,6 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - gostudio_data:/app/.data
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
     restart: unless-stopped
 
 volumes:

@@ -1,5 +1,7 @@
 "use client";
 
+import { createLibrary, defineComponent, Renderer } from "@openuidev/react-lang";
+import {z} from "zod";
 import React, { useState } from "react";
 import { ShieldAlert, HelpCircle, Check, X } from "lucide-react";
 import type { PendingAgentInput } from "@/lib/types/studio";
@@ -14,7 +16,26 @@ interface PendingInputCardProps {
   ) => void;
 }
 
-export function PendingInputCard({
+// Only app-owned components can render. Provider strings stay data, never OpenUI source.
+const FormContext=React.createContext<PendingInputCardProps|null>(null);
+const form = defineComponent({
+  name:"AgentInput",description:"Render a validated fal question group or approval.",
+  props:z.object({kind:z.enum(["question","approval"])}),
+  component:function AgentInput({props}){
+    const data=React.useContext(FormContext);
+    return data && data.pending.kind===props.kind ? <AgentForm {...data}/> : null;
+  },
+});
+const library=createLibrary({components:[form],root:"AgentInput"});
+
+export function PendingInputCard(props:PendingInputCardProps){
+  return <FormContext.Provider value={props}>
+    <Renderer key={props.pending.inputRequestId} library={library} isStreaming={false}
+      response={'root = AgentInput("'+(props.pending.kind==="approval"?"approval":"question")+'")'}/>
+  </FormContext.Provider>;
+}
+
+function AgentForm({
   pending,
   disabled,
   onSubmitApproval,
@@ -30,7 +51,7 @@ export function PendingInputCard({
       const current = prev[fieldId] ?? [];
       return {
         ...prev,
-        [fieldId]: current.includes(optionId) ? [] : [optionId],
+        [fieldId]: current.includes(optionId) ? current.filter(id=>id!==optionId) : pending.fields.find(f=>f.id===fieldId)?.multiple?[...current,optionId]:[optionId],
       };
     });
   };
@@ -54,7 +75,7 @@ export function PendingInputCard({
                 <>
                   <button
                     type="button"
-                    disabled={disabled}
+                    disabled={disabled || pending.accepted?.includes("approve")===false}
                     onClick={() => onSubmitApproval(pending, "approve")}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50"
                   >
@@ -63,7 +84,7 @@ export function PendingInputCard({
                   </button>
                   <button
                     type="button"
-                    disabled={disabled}
+                    disabled={disabled || pending.accepted?.includes("reject")===false}
                     onClick={() => onSubmitApproval(pending, "reject")}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
                   >
@@ -100,7 +121,7 @@ export function PendingInputCard({
                     const active = (selectedOptions[field.id] ?? []).includes(opt.id);
                     return (
                       <button
-                        key={opt.id}
+                        key={opt.id} aria-pressed={active} title={opt.description}
                         type="button"
                         disabled={disabled || isResolved}
                         onClick={() => toggleOption(field.id, opt.id)}
@@ -116,8 +137,8 @@ export function PendingInputCard({
                   })}
                 </div>
               )}
-              <input
-                type="text"
+              {field.allowText!==false && <input
+                aria-label={field.prompt} type="text"
                 disabled={disabled || isResolved}
                 value={freeText[field.id] ?? ""}
                 onChange={(e) =>
@@ -125,14 +146,14 @@ export function PendingInputCard({
                 }
                 placeholder="Or enter custom detail..."
                 className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
+              />}
             </div>
           ))}
 
           {!isResolved && (
             <button
               type="button"
-              disabled={disabled}
+              disabled={disabled||pending.fields.some(f=>f.required&&!selectedOptions[f.id]?.length&&!freeText[f.id]?.trim())}
               onClick={() => {
                 const answers = pending.fields.map((f) => ({
                   question_id: f.id,

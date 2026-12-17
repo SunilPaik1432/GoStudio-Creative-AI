@@ -74,7 +74,8 @@ export function validateSafeReferenceUrl(rawUrl: string): UrlValidationResult {
     return { valid: false, reason: "Embedded credentials in URLs are not permitted." };
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/,"");
+  if (!hostname.includes(".") || hostname.includes(":") || parsed.port) return {valid:false,reason:"Only standard HTTPS hostnames are supported."};
   if (!hostname) {
     return { valid: false, reason: "URL must contain a valid hostname." };
   }

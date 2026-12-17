@@ -25,6 +25,7 @@ interface CommandPaletteProps {
   onChangeTheme: (theme: ThemeMode) => void;
   onRunSkill: (skill: SavedSkillRecipe) => void;
   skills: SavedSkillRecipe[];
+  entries?: {id:string;label:string;group:string;terms:string;run:()=>void}[];
 }
 
 export function CommandPalette({
@@ -34,7 +35,7 @@ export function CommandPalette({
   onNewChat,
   onChangeTheme,
   onRunSkill,
-  skills,
+  skills, entries = [],
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
 
@@ -56,6 +57,10 @@ export function CommandPalette({
 
   const actions = useMemo(() => {
     const base = [
+      {id:"media-lab",label:"Media studio - video, voice, sound and 3D",group:"Workspaces",icon:Video,run:()=>onNavigate("media-lab")},
+      {id:"workspace",label:"Brand kit, moodboard, folders and ZIP",group:"Workspaces",icon:Palette,run:()=>onNavigate("workspace")},
+      {id:"director",label:"Creative Director, Campaign Builder, Product Photography, Storyboard, Social Media, Prompt Lab and usage",group:"Workspaces",icon:Sparkles,run:()=>onNavigate("director")},
+      ...entries.filter(e=>query.trim() && (e.label+" "+e.terms).toLowerCase().includes(query.trim().toLowerCase())).map(e=>({...e,icon:Search})),
       {
         id: "new-chat",
         label: "New Creative Chat",
@@ -167,9 +172,9 @@ export function CommandPalette({
     if (!q) return base;
     return base.filter(
       (item) =>
-        item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q)
+        "terms" in item || item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q)
     );
-  }, [query, skills, onNewChat, onNavigate, onChangeTheme, onRunSkill]);
+  }, [query, entries, skills, onNewChat, onNavigate, onChangeTheme, onRunSkill]);
 
   if (!open) return null;
 
@@ -188,12 +193,13 @@ export function CommandPalette({
         <div className="flex items-center gap-3 border-b border-[var(--border-color)] px-4 py-3">
           <Search className="h-4 w-4 text-[var(--text-muted)]" />
           <input
+            onKeyDown={e=>{if(e.key==="Enter"&&actions.length&&query.trim()){e.preventDefault();actions[0].run();handleClose();}}}
             autoFocus
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search workspaces, skills, themes..."
-            aria-label="Search commands"
+            placeholder="Search projects, media, chats or commands..."
+            aria-label="Search commands, projects, media and conversations"
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button

@@ -9,7 +9,7 @@ const SECRET_PATTERNS = [
   { name: "fal API key literal", regex: /\bfal_[a-zA-Z0-9_-]{16,}\b/g },
   { name: "AWS Access Key ID", regex: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: "Private Key Block", regex: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
-  { name: "Hardcoded FAL_KEY assignment", regex: /FAL_KEY\s*[:=]\s*["'][a-zA-Z0-9:_-]{12,}["']/g },
+  { name: "Hardcoded server credential assignment", regex: /(?:FAL_KEY|GOSTUDIO_MEDIA_KEY|REVIEWER_PASSWORD)\s*[:=]\s*["'][a-zA-Z0-9:_-]{12,}["']/g },
 ];
 
 const gitignorePath = path.join(ROOT, ".gitignore");

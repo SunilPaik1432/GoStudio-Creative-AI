@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createFalClient, type FalClient } from "@fal-ai/client";
 import { getServerEnv, hasFalKey } from "@/lib/security/env";
 
@@ -17,7 +18,7 @@ export function getServerFalClient(): FalClient {
 
   const env = getServerEnv();
   const key = env.FAL_KEY!;
-  const fingerprint = `${key.slice(0, 4)}:${key.length}`;
+  const fingerprint = createHash("sha256").update(key).digest("hex");
 
   if (!cachedClient || cachedKeyFingerprint !== fingerprint) {
     cachedClient = createFalClient({

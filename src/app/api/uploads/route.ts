@@ -1,3 +1,4 @@
+import { SlidingWindowRateLimiter } from "@/lib/security/rate-limit";
 import { NextResponse } from "next/server";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -5,14 +6,18 @@ import { getDataDir } from "@/lib/security/env";
 import { validateUploadedMedia } from "@/lib/security/upload-validation";
 import type { MediaAttachment } from "@/lib/types/studio";
 
+const uploads = new SlidingWindowRateLimiter(30,60000);
 export async function POST(req: Request) {
   try {
+    if(!uploads.check("studio").allowed)return NextResponse.json({error:"Upload limit reached"},{status:429});
+    if(Number(req.headers.get("content-length"))>101*1024*1024)return NextResponse.json({error:"Upload too large"},{status:413});
     const formData = await req.formData();
     const file = formData.get("file");
     if (!file || typeof file === "string" || typeof file.arrayBuffer !== "function") {
       return NextResponse.json({ error: "Missing multipart 'file' field" }, { status: 400 });
     }
 
+    if(file.size>100*1024*1024)return NextResponse.json({error:"Upload too large"},{status:413});
     const arrayBuffer = await file.arrayBuffer();
     const bytes = new Uint8Array(arrayBuffer);
     const validation = validateUploadedMedia({
@@ -26,7 +31,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: validation.reason ?? "Invalid upload" }, { status: 400 });
     }
 
-    const id = `upl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = "upl-"+crypto.randomUUID();
     const ext = path.extname(validation.safeName) || ".bin";
     const storedName = `${id}${ext}`;
     const uploadsDir = path.join(getDataDir(), "uploads");

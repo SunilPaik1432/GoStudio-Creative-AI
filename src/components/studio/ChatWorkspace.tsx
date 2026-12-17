@@ -25,7 +25,7 @@ import {
   Cpu,
   Cloud,
 } from "lucide-react";
-import type { CatalogModel } from "@/lib/catalog/models";
+import { imageIds, type CatalogModel } from "@/lib/catalog/models";
 import type {
   ChatMessage,
   ConversationThread,
@@ -131,6 +131,8 @@ export function ChatWorkspace({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedModel = models.find((m) => m.id === selectedModelId) ?? models[0];
+  const estimate = selectedModel.isAgentAuto && (attachments.length || referenceUrls.length || queuedRefineArtifact)
+    ? models.find(m=>m.id===imageIds[4]) ?? selectedModel : selectedModel;
   const hasUserMessages = conversation.messages.some((m) => m.role === "user");
 
   const handleFiles = async (files: FileList | null) => {
@@ -231,7 +233,7 @@ export function ChatWorkspace({
               <p className="font-mono-tech text-[11px] uppercase tracking-widest text-[var(--text-muted)]">
                 {providerMode === "local"
                   ? `Local Studio • ${auth.ollamaReachable ? ollamaModel : "Offline Planner"} • INR 0`
-                  : "fal Agent SDK"}
+                  : providerMode === "agent" ? "fal Agent SDK" : "fal Direct"}
               </p>
               <h2 className="font-display mt-3 text-3xl text-[var(--text-primary)] sm:text-4xl">
                 Begin a creative dialogue.
@@ -328,7 +330,7 @@ export function ChatWorkspace({
                       ) : (
                         <>
                           <Cloud className="h-3 w-3 text-[var(--accent)]" />
-                          fal Agent • {msg.modelUsed || "fal-agent/auto"}
+                          {msg.providerUsed === "agent" ? "fal Agent" : "fal Direct"} • {msg.modelUsed || "fal-agent/auto"}
                         </>
                       )}
                     </span>
@@ -374,6 +376,12 @@ export function ChatWorkspace({
                     </div>
                   </div>
 
+                  {msg.status==="streaming"&&<div className="mt-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] p-3 text-xs" role="status">
+                    <div className="flex justify-between gap-2"><strong>{msg.activities?.at(-1)?.label||"Preparing request"}</strong>
+                      <span>{msg.modelUsed}</span></div>
+                    <p className="mt-1 line-clamp-2">{msg.activities?.at(-1)?.detail}</p>
+                    <progress className="mt-2 w-full" aria-label="Generation in progress"/>
+                  </div>}
                   {/* Compact Expandable Activity Trace */}
                   {isExpanded && msg.activities && msg.activities.length > 0 && (
                     <ul className="mb-3 space-y-1 border-l-2 border-[var(--accent)]/40 pl-3 text-xs text-[var(--text-secondary)]">
@@ -485,7 +493,7 @@ export function ChatWorkspace({
                   )}
 
                   {/* Recovery Bar */}
-                  {(msg.status === "error" || msg.status === "unconfigured") &&
+                  {(msg.status === "error" || msg.status === "unconfigured" || (msg.status === "streaming" && msg.providerUsed === "agent" && msg.falResponseId && !isStreaming)) &&
                     msg.retryPayload && (
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <button
@@ -495,7 +503,7 @@ export function ChatWorkspace({
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-medium hover:border-[var(--accent)]"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
-                          Retry
+                          {msg.providerUsed === "agent" && msg.falResponseId ? "Resume" : "Retry"}
                         </button>
                         {providerMode === "fal" && (
                           <button
@@ -523,7 +531,7 @@ export function ChatWorkspace({
       <div className="px-4 pb-5 pt-2 md:px-10">
         <form
           onSubmit={handleSubmit}
-          className="studio-surface relative mx-auto max-w-2xl rounded-2xl p-3"
+          className="studio-surface studio-composer relative mx-auto max-w-3xl rounded-3xl p-4"
         >
           {(attachments.length > 0 || referenceUrls.length > 0 || queuedRefineArtifact) && (
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -622,6 +630,10 @@ export function ChatWorkspace({
                         : "border border-[var(--border-color)] text-[var(--text-secondary)]"
                     }`}
                   >
+                    fal Direct
+                  </button>
+                  <button type="button" onClick={() => onChangeProviderMode("agent")}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium ${providerMode === "agent" ? "bg-[var(--accent)] text-[var(--accent-contrast)]" : "border border-[var(--border-color)]"}`}>
                     fal Agent SDK
                   </button>
                 </div>
@@ -662,6 +674,8 @@ export function ChatWorkspace({
                       <button
                         key={mod.id}
                         type="button"
+                        disabled={providerMode!=="local"&&!["auto","image"].includes(mod.id)}
+                        title={providerMode!=="local"?"Video, audio and 3D use Media studio":mod.label}
                         onClick={() => onSelectModality(mod.id)}
                         className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] ${
                           selectedModality === mod.id
@@ -677,6 +691,7 @@ export function ChatWorkspace({
                 </div>
               </div>
 
+              {providerMode!=="local"&&<p>For video, sound and 3D, open Media studio.</p>}
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -698,7 +713,7 @@ export function ChatWorkspace({
             value={draftPrompt}
             onChange={(e) => onDraftPromptChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void handleSubmit(e);
               }
@@ -765,9 +780,9 @@ export function ChatWorkspace({
                   onChange={(e) => onSelectModelId(e.target.value)}
                   className="max-w-[185px] rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-1 text-xs focus:outline-none"
                 >
-                  {models.map((m) => (
+                  {models.filter(m=>m.isAgentAuto||m.modality==="image").map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name}
+                      {m.name} / ${m.estimatedUnitUsd.toFixed(3)}
                     </option>
                   ))}
                 </select>
@@ -806,7 +821,7 @@ export function ChatWorkspace({
               <span className="font-mono-tech hidden text-[11px] text-[var(--text-muted)] md:inline">
                 {providerMode === "local"
                   ? "INR 0"
-                  : `~$${selectedModel.estimatedUnitUsd.toFixed(3)}`}
+                  : `~$${estimate.estimatedUnitUsd.toFixed(3)}`}
               </span>
               {isStreaming ? (
                 <button

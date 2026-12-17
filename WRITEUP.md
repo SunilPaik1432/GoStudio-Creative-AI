@@ -1,36 +1,24 @@
-# GoStudio Creative AI — One-Page Write-Up
+﻿# Go Studio | From brief to a reusable creative project
 
-**Assignment:** Product Engineering Intern — GoStudio.ai
-**Stack:** Next.js 16, React 19, TypeScript, Tailwind CSS, Official fal Agent SDK (`@fal-ai/client@1.11.0-alpha.4`)
+**User problem.** A small marketing team can describe a campaign more easily than it can choose a model. Once a first draft exists, the harder questions are practical. Which reference did we use? Can we change the background without losing the original? Did that interrupted request already spend money?
 
----
+## Version 1
 
-## Version 1 (Shipped Live) vs Version 2 (Next)
+Go Studio keeps the brief, references, outputs and decisions together. The first screen offers a starting prompt and routes into a brand kit, creative studios or media tools. A creator can plan locally before deciding whether an output merits a paid run.
 
-### Version 1 — Shipped Working End-to-End
-1. **Conversational AI Creative Agent:** Streaming chat interface powered by `fal.agent.stream()` with multi-turn `conversation` continuity.
-2. **Rich Multimodal Output & Live Progress:** Live phase/tool activity cards, image cards, interactive `<video>` / `<audio>` players, 3D cards, fullscreen lightbox, and local downloads.
-3. **Media Attachments & Reference URLs:** Drag-and-drop uploads (MIME, size, and magic-byte validated; uploaded via `fal.storage.upload()`) and SSRF-protected `https://` reference URLs.
-4. **Interactive Clarifications & Approvals:** OpenUI-style interactive cards for `pending_inputs` questions and cost approvals (`agent.responses.answer()` + `agent.responses.stream()`), plus active cancellation (`agent.responses.cancel()`).
-5. **Model Selection, Saved Skills & Creative Studios:** Auto-routing or manual model picking, one-click saved skills, Image Studio (with Before/After comparison slider), Video Studio (with frame extraction), Media Library, Projects, Queue, Analytics, Settings, and 4 responsive themes.
+- **Plan and direct.** A product shoot, storyboard or social campaign starts with an editable sequence. Brand notes travel with prompts when enabled. Saved skills make repeat work easier.
+- **Review before spending.** The official fal Agent integration streams activity and renders questions and approvals through OpenUI. Direct image mode pins an endpoint for restricted accounts. Optional video, audio and mesh generation use a separate authorized queue.
+- **Refine without losing work.** Canvas edits, saved versions and split comparison help a creator evaluate a change before exporting it. Thread history and provider receipts help recover interrupted work.
+- **Deliver.** Project folders, favourites, search, previews and ZIP export make it easier to assemble a handoff.
 
-### Version 2 — Prioritized Next
-1. **User Login & Cloud Postgres Sync:** Lets creators sync conversations, assets, and spend history securely across devices and teams.
-2. **Server-Side Multi-Track Video Timeline & FFmpeg Export:** Enables frame-accurate clip stitching, audio mixing, and single-file MP4 rendering.
-3. **Organization Billing, Stripe Checkout & Team Quotas:** Adds shared credit pools, role-based spending caps, and automated invoicing.
-4. **Custom Brand Kits & LoRA Fine-Tuning:** Locks consistent characters, product geometry, and brand typography across campaigns.
+## Trade-offs and lessons
 
----
+A file-backed workspace makes a private review easy to run. It also limits the release to one writer process and one trusted reviewer per deployment. A local colour key is useful on a plain backdrop but cannot reliably segment fine hair. The interface distinguishes those tools from provider edits.
 
-## User Problems Focused On
+The most important engineering lesson was that a disconnected browser tells us little about provider execution. Saving the response ID before displaying progress lets the app resume observation. If acceptance is uncertain, the safer choice is to preserve the reservation and investigate before submitting again.
 
-- **Blank-Page Paralysis & Fragmented Tools:** Creators normally switch between separate image generators, video generators, background removers, and upscalers. Combining a natural-language `fal.agent` thread with focused Image/Video studios and one-click Saved Skills lets first-time users get results immediately.
-- **Opaque Progress & Silent Failures:** Generation jobs take seconds to minutes. Streaming `fal.phase` and `fal.activities` snapshots live, supporting `Stop` cancellation (`responses.cancel`), and preserving attachments on `Retry` keeps users in control.
-- **Surprise Costs & Security Exposure:** Unbounded video generations and unvalidated URLs/uploads create financial and SSRF risks. Pre-execution cost gates, session caps, server-side `FAL_KEY` isolation, and magic-byte upload checks enforce safety by default.
+## Version 2
 
-## Key Features Chosen, Trade-Offs & What I Learned
+First verify the live Agent loop and costs under approved permissions. Then move queued work to durable workers with settlement reconciliation. Add individual accounts, cloud storage and project roles before collaborative editing, team billing or trained brand styles.
 
-- **Prioritizing the Core Agent Loop + Guardrails:** Getting `prompt -> fal.agent.stream() -> pending_inputs/artifacts -> preview/download` solid came first, followed by high-impact creative controls (attachment refinement via `fal.input_artifact`, Before/After diffing, saved skills, and cost gates). Multi-user auth and server-side video rendering were consciously cut for V2.
-- **Technical Discovery (`@fal-ai/client` Alpha):** Inspecting the actual `.d.ts` files inside `node_modules/@fal-ai/client` showed that `1.11.0` lacked the `agent` namespace while `1.11.0-alpha.4` exposed the complete `AgentClient` surface (`agent.stream`, `responses.answer`, `skills`, `models`, `conversations`). Pinning `1.11.0-alpha.4` ensured genuine SDK compliance.
-- **Zero-Cost Dual-Provider Architecture (INR 0):** Added **Local / Free Mode** powered by local **Ollama** (`qwen2.5:3b` / `qwen3:4b`) and browser HTML5 canvas/video processing alongside the mandatory **fal Agent SDK Mode** (`@fal-ai/client@1.11.0-alpha.4`), plus a 6-state non-spending auth verifier (`GET /api/fal/auth-status`) that cleanly diagnoses missing `AGENT` preset permissions.
-- **Minimal Studio Redesign:** Replaced cluttered borders and header budget badges with a collapsible grouped sidebar, Focus Mode, centered editorial chat with Markdown rendering, floating composer with progressive-disclosure options, and canvas-first Image & Video studios.
+**Evidence.** Local production-browser checks and mocked provider tests passed. Live generation and billing remain unverified.

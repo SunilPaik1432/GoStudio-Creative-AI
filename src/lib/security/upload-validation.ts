@@ -42,7 +42,7 @@ export function verifyMagicBytes(buffer: Uint8Array, mimeType: string): boolean 
         buffer[0] === 0x89 &&
         buffer[1] === 0x50 &&
         buffer[2] === 0x4e &&
-        buffer[3] === 0x47
+        buffer[3] === 0x47 && buffer[4]===13 && buffer[5]===10 && buffer[6]===26 && buffer[7]===10
       );
     case "image/jpeg":
       return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
@@ -137,6 +137,15 @@ export function validateUploadedMedia(params: {
     return { valid: false, reason: "Uploaded file is empty." };
   }
 
+  const extensions:Record<string,string[]> = {
+    "image/png":["png"],"image/jpeg":["jpg","jpeg"],"image/webp":["webp"],"image/gif":["gif"],
+    "video/mp4":["mp4"],"video/quicktime":["mov"],"video/webm":["webm"],
+    "audio/wav":["wav"],"audio/mpeg":["mp3"],"audio/ogg":["ogg"]
+  };
+  const extension=params.fileName.split(".").pop()?.toLowerCase()??"";
+  if(!extensions[params.mimeType.toLowerCase()]?.includes(extension))
+    return {valid:false,reason:"File extension does not match its media type."};
+
   const maxBytes = MAX_FILE_SIZE_BYTES[kind];
   if (params.sizeBytes > maxBytes) {
     return {
@@ -145,7 +154,7 @@ export function validateUploadedMedia(params: {
     };
   }
 
-  if (!verifyMagicBytes(params.bytes, params.mimeType)) {
+  if (params.sizeBytes!==params.bytes.byteLength || !verifyMagicBytes(params.bytes, params.mimeType)) {
     return {
       valid: false,
       reason: "File contents do not match the declared media MIME type.",

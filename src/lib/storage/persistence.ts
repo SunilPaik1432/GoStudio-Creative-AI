@@ -14,6 +14,7 @@ import { SpendRecord } from "@/lib/cost/budget";
 import { DEFAULT_PROMPT_TEMPLATES, DEFAULT_SAVED_SKILLS } from "@/lib/catalog/presets";
 
 export interface StudioDatabase {
+  priorSpend?: { day:string; usd:number };
   projects: CreativeProject[];
   conversations: ConversationThread[];
   artifacts: GeneratedArtifact[];
@@ -98,13 +99,22 @@ export async function readStudioDb(): Promise<StudioDatabase> {
       artifacts: parsed.artifacts ?? [],
       jobs: parsed.jobs ?? [],
       prompts: parsed.prompts?.length ? parsed.prompts : fallback.prompts,
-      skills: parsed.skills?.length ? parsed.skills : fallback.skills,
+      skills: parsed.skills ?? fallback.skills,
+      priorSpend:parsed.priorSpend,
       spendLedger: parsed.spendLedger ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
     };
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     const initial = createInitialDatabase();
-    await writeStudioDb(initial);
+    await fs.mkdir(path.dirname(dbPath),{recursive:true});
+    const seed=dbPath+".seed-"+crypto.randomUUID();
+    await fs.writeFile(seed,JSON.stringify(initial),"utf8");
+    try {await fs.link(seed,dbPath);}
+    catch(cause){
+      if((cause as NodeJS.ErrnoException).code!=="EEXIST")throw cause;
+      return readStudioDb();
+    }finally{await fs.unlink(seed);}
     return initial;
   }
 }
@@ -113,7 +123,7 @@ export async function writeStudioDb(db: StudioDatabase): Promise<void> {
   const dbPath = getDbFilePath();
   const dir = path.dirname(dbPath);
 
-  writeQueue = writeQueue.then(async () => {
+  writeQueue = writeQueue.catch(() => {}).then(async () => {
     await fs.mkdir(dir, { recursive: true });
     const tmpPath = `${dbPath}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     await fs.writeFile(tmpPath, JSON.stringify(db, null, 2), "utf8");
@@ -123,11 +133,17 @@ export async function writeStudioDb(db: StudioDatabase): Promise<void> {
   return writeQueue;
 }
 
+const store = globalThis as typeof globalThis & { studioMutations?: Promise<void> };
+
 export async function updateStudioDb(
   mutator: (db: StudioDatabase) => StudioDatabase | void
 ): Promise<StudioDatabase> {
-  const current = await readStudioDb();
-  const next = mutator(current) ?? current;
-  await writeStudioDb(next);
-  return next;
+  const pending = (store.studioMutations ?? Promise.resolve()).then(async () => {
+    const current = await readStudioDb();
+    const next = mutator(current) ?? current;
+    await writeStudioDb(next);
+    return next;
+  });
+  store.studioMutations = pending.then(() => {}, () => {});
+  return pending;
 }

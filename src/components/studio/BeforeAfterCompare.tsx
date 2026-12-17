@@ -16,11 +16,15 @@ export function BeforeAfterCompare({
   beforeLabel = "Original",
   afterLabel = "Edited",
 }: BeforeAfterCompareProps) {
+  const sliderId=React.useId();
   const [position, setPosition] = useState(50);
 
   return (
     <div className="relative w-full overflow-hidden rounded-xl border border-[var(--border-color)] bg-black/30 select-none">
-      <div className="relative aspect-video w-full">
+      <div className="relative aspect-video w-full touch-none cursor-ew-resize"
+        onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);const r=e.currentTarget.getBoundingClientRect();setPosition(Math.round(100*(e.clientX-r.left)/r.width));}}
+        onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const r=e.currentTarget.getBoundingClientRect();setPosition(Math.min(100,Math.max(0,Math.round(100*(e.clientX-r.left)/r.width))));}}
+        onDragStart={e=>e.preventDefault()}>
         {/* After image (full width base) */}
         <img
           src={afterUrl}
@@ -61,11 +65,11 @@ export function BeforeAfterCompare({
 
       {/* Accessible range control */}
       <div className="flex items-center gap-3 border-t border-[var(--border-color)] bg-[var(--bg-elevated)] px-3 py-2">
-        <label htmlFor="before-after-slider" className="text-xs text-[var(--text-secondary)]">
+        <label htmlFor={sliderId} className="text-xs text-[var(--text-secondary)]">
           Split ({position}%)
         </label>
         <input
-          id="before-after-slider"
+          id={sliderId}
           type="range"
           min={0}
           max={100}

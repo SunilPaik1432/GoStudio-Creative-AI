@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { Download, X, Sparkles, Box, Music } from "lucide-react";
+import { Download, X, Sparkles, Music } from "lucide-react";
 import type { GeneratedArtifact } from "@/lib/types/studio";
+import { ModelPreview } from "./MediaLab";
 import { BeforeAfterCompare } from "./BeforeAfterCompare";
 
 interface MediaLightboxProps {
@@ -11,13 +12,16 @@ interface MediaLightboxProps {
 }
 
 export function MediaLightbox({ artifact, onClose }: MediaLightboxProps) {
+  const panel=React.useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!artifact) return;
+    const previous=document.activeElement as HTMLElement|null;
+    panel.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {window.removeEventListener("keydown", onKeyDown);previous?.focus();};
   }, [artifact, onClose]);
 
   if (!artifact) return null;
@@ -31,6 +35,7 @@ export function MediaLightbox({ artifact, onClose }: MediaLightboxProps) {
       onClick={onClose}
     >
       <div
+        ref={panel} tabIndex={-1}
         className="glass-panel relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -41,11 +46,12 @@ export function MediaLightbox({ artifact, onClose }: MediaLightboxProps) {
             </h3>
             {artifact.modelId && (
               <p className="truncate text-xs text-[var(--text-secondary)]">
-                Model: {artifact.modelId}
+                Model: {artifact.modelId} {artifact.width && artifact.height ? " / "+artifact.width+" x "+artifact.height : ""} {artifact.estimatedCostUsd!=null ? " / ~$"+artifact.estimatedCostUsd.toFixed(3) : ""}
               </p>
             )}
           </div>
           <div className="flex items-center gap-2">
+            {typeof document!=="undefined" && document.fullscreenEnabled && <button className="p-2 text-xs" onClick={()=>document.fullscreenElement?document.exitFullscreen():panel.current?.requestFullscreen()}>Fullscreen</button>}
             <a
               href={artifact.url}
               download={`${artifact.id}`}
@@ -90,14 +96,10 @@ export function MediaLightbox({ artifact, onClose }: MediaLightboxProps) {
               </div>
               <audio src={artifact.url} controls className="w-full max-w-md" />
             </div>
-          ) : (
+          ) : artifact.type==="3d" ? <ModelPreview key={artifact.url} url={artifact.url}/> : (
             <div className="flex flex-col items-center gap-4 py-12 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent)]">
-                {artifact.type === "3d" ? (
-                  <Box className="h-8 w-8" />
-                ) : (
-                  <Sparkles className="h-8 w-8" />
-                )}
+                <Sparkles className="h-8 w-8"/>
               </div>
               <p className="text-sm text-[var(--text-secondary)]">
                 Asset ready for download ({artifact.mimeType || artifact.type}).

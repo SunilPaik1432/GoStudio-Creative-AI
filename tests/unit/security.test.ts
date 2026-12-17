@@ -96,3 +96,8 @@ describe("Security: Rate Limiter & Public Env Isolation", () => {
     process.env.FAL_KEY = prev;
   });
 });
+
+it("rejects HTML extensions even with valid PNG signatures",()=>{
+  const bytes=Uint8Array.of(137,80,78,71,13,10,26,10);
+  expect(validateUploadedMedia({fileName:"photo.html",mimeType:"image/png",sizeBytes:bytes.length,bytes}).valid).toBe(false);
+});

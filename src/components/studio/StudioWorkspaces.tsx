@@ -51,15 +51,13 @@ interface VideoStudioProps {
   onToast: (title: string, tone?: "info" | "success" | "warning" | "error") => void;
 }
 
-export function VideoStudio({ models, artifacts, onLaunchInChat, onToast }: VideoStudioProps) {
-  const videoModels = models.filter((m) => m.modality === "video" || m.isAgentAuto);
+export function VideoStudio({ artifacts, onLaunchInChat, onToast }: VideoStudioProps) {
+
   const videoArtifacts = artifacts.filter((a) => a.type === "video");
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [prompt, setPrompt] = useState("");
-  const [modelId, setModelId] = useState(
-    videoModels[0]?.id ?? "fal-ai/kling-video/v2/master/text-to-video"
-  );
+
   const [mode, setMode] = useState<"t2v" | "i2v" | "extend">("t2v");
   const [playbackRate, setPlaybackRate] = useState(1);
   const [selectedClipIndex, setSelectedClipIndex] = useState(0);
@@ -118,7 +116,7 @@ export function VideoStudio({ models, artifacts, onLaunchInChat, onToast }: Vide
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold">Video Studio (cloud in Version 2)</h2>
+            <h2 className="text-sm font-semibold">Video studio</h2>
             <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
               {videoArtifacts.length} clip(s)
             </span>
@@ -285,18 +283,7 @@ export function VideoStudio({ models, artifacts, onLaunchInChat, onToast }: Vide
               className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5 text-xs focus:border-[var(--accent)] focus:outline-none"
             />
 
-            <select
-              aria-label="Video Studio model"
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs"
-            >
-              {videoModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} (~${m.estimatedUnitUsd.toFixed(2)})
-                </option>
-              ))}
-            </select>
+            <p>Choose an available endpoint and review costs in Media studio.</p>
 
             <button
               type="button"
@@ -308,18 +295,18 @@ export function VideoStudio({ models, artifacts, onLaunchInChat, onToast }: Vide
                     : mode === "i2v"
                       ? "Animate reference image into video: "
                       : "";
-                onLaunchInChat(`${prefix}${prompt.trim()}`, modelId, "video", {
-                  attachments: uploadedAttachment ? [uploadedAttachment] : undefined,
+                onLaunchInChat(`${prefix}${prompt.trim()}`, mode==="extend"?"fal-ai/kling-video/o1/video-to-video/edit":mode==="i2v"?"fal-ai/wan/v2.2-5b/image-to-video":"fal-ai/wan/v2.2-5b/text-to-video", "video", {
+                  attachments: mode==="extend" && uploadedAttachment ? [uploadedAttachment] : undefined,
                   inputArtifactIds:
                     mode === "extend" && activeClip
-                      ? [activeClip.id.replace(/-\d+$/, "")]
+                      ? [activeClip.id]
                       : undefined,
                 });
               }}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] disabled:opacity-45"
             >
               <Video className="h-3.5 w-3.5" />
-              Send to Creative Agent
+              Open in Media studio
             </button>
           </div>
         </aside>
@@ -436,9 +423,9 @@ export function MediaLibraryView({
           your filters.
         </div>
       ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="columns-1 gap-4 sm:columns-2 lg:columns-3">
           {filtered.map((art) => (
-            <div key={art.id} className="studio-card overflow-hidden rounded-2xl">
+            <div key={art.id} className="studio-card mb-4 break-inside-avoid overflow-hidden rounded-2xl">
               <button
                 type="button"
                 onClick={() => onPreview(art)}
@@ -448,7 +435,7 @@ export function MediaLibraryView({
                   <img
                     src={art.url}
                     alt={art.prompt || art.title}
-                    className="aspect-video w-full object-cover"
+                    loading="lazy" className="max-h-[32rem] w-full object-contain"
                   />
                 ) : art.type === "video" ? (
                   <video src={art.url} className="aspect-video w-full bg-black object-cover" />
@@ -458,6 +445,7 @@ export function MediaLibraryView({
                   </div>
                 )}
               </button>
+              {art.type==="audio" && <audio className="w-full" controls preload="none" src={art.url}/>}
               <div className="flex items-center justify-between p-3 text-xs">
                 <div className="min-w-0">
                   <p className="truncate font-semibold">{art.title}</p>
@@ -553,22 +541,25 @@ export function PromptsSkillsView({
   skills,
   onUsePrompt,
   onRunSkill,
-  onCreateSkill,
+  onCreateSkill, onRemoveSkill,
 }: {
   prompts: PromptTemplate[];
   skills: SavedSkillRecipe[];
   onUsePrompt: (p: PromptTemplate) => void;
   onRunSkill: (s: SavedSkillRecipe) => void;
+  onRemoveSkill:(id:string)=>Promise<void>;
   onCreateSkill: (payload: {
+    id?:string;
     name: string;
     description: string;
     promptTemplate: string;
     steps: string[];
-  }) => Promise<void>;
+  }) => Promise<boolean>;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [promptTemplate, setPromptTemplate] = useState("");
+  const [editing,setEditing]=useState<SavedSkillRecipe|null>(null);
   const [stepsText, setStepsText] = useState("Plan visual layout\nGenerate hero asset");
 
   return (
@@ -595,13 +586,17 @@ export function PromptsSkillsView({
                 <Wand2 className="h-3.5 w-3.5" />
                 Run Skill
               </button>
+              <div className="mt-3 flex gap-4 text-xs">
+                <button onClick={()=>{setEditing(skill);setName(skill.name);setDescription(skill.description);setPromptTemplate(skill.promptTemplate);setStepsText(skill.steps.join("\n"));document.getElementById("skill-editor")?.scrollIntoView();}}>Edit</button>
+                <button onClick={()=>{if(confirm("Delete this local skill?"))void onRemoveSkill(skill.id);}}>Delete</button>
+              </div>
             </div>
           ))}
         </div>
       </section>
 
       <section className="studio-surface rounded-2xl p-5">
-        <h3 className="text-sm font-semibold">Create Custom Skill</h3>
+        <h3 id="skill-editor" className="text-sm font-semibold">{editing?"Edit local skill":"Create custom skill"}</h3>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <input
             type="text"
@@ -634,9 +629,10 @@ export function PromptsSkillsView({
         </div>
         <button
           type="button"
-          disabled={!name.trim() || !promptTemplate.trim()}
+          disabled={!name.trim() || promptTemplate.trim().length<3||!stepsText.trim()}
           onClick={async () => {
-            await onCreateSkill({
+            if(!await onCreateSkill({
+              ...(editing??{}),
               name: name.trim(),
               description: description.trim() || "Custom studio workflow",
               promptTemplate: promptTemplate.trim(),
@@ -644,7 +640,8 @@ export function PromptsSkillsView({
                 .split("\n")
                 .map((s) => s.trim())
                 .filter(Boolean),
-            });
+            }))return;
+            setEditing(null);
             setName("");
             setDescription("");
             setPromptTemplate("");
@@ -793,7 +790,7 @@ export function QueueView({ jobs }: { jobs: GenerationJob[] }) {
                 <div>
                   <p className="font-semibold text-[var(--text-primary)]">{job.title}</p>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    {job.providerUsed === "local" ? "Local / Free Mode" : "fal Agent SDK"} •{" "}
+                    {job.providerUsed === "local" ? "Local / Free Mode" : job.providerUsed === "agent" ? "fal Agent SDK" : "fal Direct"} •{" "}
                     {job.modelId}
                   </p>
                 </div>
@@ -894,7 +891,7 @@ export function SettingsView({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-semibold">
                 <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
-                fal V1 images | Video, audio and 3D in Version 2
+                Company image mode / optional media provider in Media studio
               </span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -925,7 +922,8 @@ export function SettingsView({
             {(
               [
                 { id: "local", label: "Local / Free Mode" },
-                { id: "fal", label: "fal Agent SDK Mode" },
+                { id: "fal", label: "fal Direct" },
+                { id: "agent", label: "fal Agent SDK Mode" },
               ] as Array<{ id: ProviderMode; label: string }>
             ).map((opt) => (
               <button
@@ -996,7 +994,7 @@ export function SettingsView({
                 onChange={(e) => void onUpdateSettings({ defaultModelId: e.target.value })}
                 className="mt-1.5 w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
               >
-                {models.map((m) => (
+                {models.filter(m=>m.isAgentAuto||m.modality==="image").map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
                   </option>

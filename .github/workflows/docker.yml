@@ -10,6 +10,9 @@ on:
 jobs:
   docker-verify:
     runs-on: ubuntu-latest
+    env:
+      REVIEWER_USER: ci-reviewer
+      REVIEWER_ORIGIN: http://127.0.0.1:3000
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,6 +21,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Create temporary reviewer password
+        run: echo "REVIEWER_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
       - name: Build Docker image
         run: docker build -t gostudio-creative-ai:ci .
@@ -49,7 +55,7 @@ jobs:
       - name: Wait for /api/health readiness
         run: |
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/api/health >/tmp/health.json 2>/dev/null; then
+            if curl -fsS -u "$REVIEWER_USER:$REVIEWER_PASSWORD" http://127.0.0.1:3000/api/health >/tmp/health.json 2>/dev/null; then
               echo "Container healthy on attempt $i"
               cat /tmp/health.json
               exit 0
@@ -64,22 +70,24 @@ jobs:
         run: |
           node -e '
             const fs = require("node:fs");
+            const request = (url,options={}) => fetch(url,{...options,headers:{...options.headers,
+              Origin:process.env.REVIEWER_ORIGIN,Authorization:"Basic "+Buffer.from(process.env.REVIEWER_USER+":"+process.env.REVIEWER_PASSWORD).toString("base64")}});
             async function verify() {
-              const healthRes = await fetch("http://127.0.0.1:3000/api/health");
+              const healthRes = await request("http://127.0.0.1:3000/api/health");
               if (healthRes.status !== 200) throw new Error("/api/health HTTP " + healthRes.status);
               const health = await healthRes.json();
               if (health.ok !== true) throw new Error("/api/health ok !== true");
               if (health.paidGenerationDisabled !== true) throw new Error("paidGenerationDisabled !== true");
               if (health.falConfigured !== false) throw new Error("falConfigured expected false");
 
-              const studioRes = await fetch("http://127.0.0.1:3000/api/studio");
+              const studioRes = await request("http://127.0.0.1:3000/api/studio");
               if (studioRes.status !== 200) throw new Error("/api/studio HTTP " + studioRes.status);
               const studio = await studioRes.json();
               if (!Array.isArray(studio.projects) || !Array.isArray(studio.models)) {
                 throw new Error("/api/studio missing projects or models array");
               }
 
-              const authRes = await fetch("http://127.0.0.1:3000/api/fal/auth-status");
+              const authRes = await request("http://127.0.0.1:3000/api/fal/auth-status");
               if (authRes.status !== 200) throw new Error("/api/fal/auth-status HTTP " + authRes.status);
               const auth = await authRes.json();
               if (auth.falConfigured !== false || auth.falAuthState !== "unconfigured") {
@@ -94,9 +102,11 @@ jobs:
       - name: Verify paid generation is disabled and writable /app/.data + Ollama wiring
         run: |
           node -e '
+            const request = (url,options={}) => fetch(url,{...options,headers:{...options.headers,
+              Origin:process.env.REVIEWER_ORIGIN,Authorization:"Basic "+Buffer.from(process.env.REVIEWER_USER+":"+process.env.REVIEWER_PASSWORD).toString("base64")}});
             async function verify() {
               // 1. Confirm paid generation returns paid_generation_disabled with 0 spend
-              const streamRes = await fetch("http://127.0.0.1:3000/api/agent/stream", {
+              const streamRes = await request("http://127.0.0.1:3000/api/agent/stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -114,7 +124,7 @@ jobs:
               }
 
               // 2. Confirm non-root container writes /app/.data/studio-db.json
-              const projRes = await fetch("http://127.0.0.1:3000/api/projects", {
+              const projRes = await request("http://127.0.0.1:3000/api/projects", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -131,7 +141,7 @@ jobs:
           docker compose exec -T gostudio-creative-ai sh -c '
             set -e
             test "$(id -u)" = "1001"
-            test -f /app/.data/studio-db.json
+            test -f /app/.data/reviewers/*/studio-db.json
             getent hosts host.docker.internal >/dev/null
             test "$OLLAMA_BASE_URL" = "http://host.docker.internal:11434"
             echo "Verified /app/.data/studio-db.json persistence and host.docker.internal Ollama DNS."

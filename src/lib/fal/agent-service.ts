@@ -26,10 +26,12 @@ import {
   PendingAgentInput,
   PendingQuestionField,
 } from "@/lib/types/studio";
-import { readStudioDb } from "@/lib/storage/persistence";
+import { readStudioDb, updateStudioDb } from "@/lib/storage/persistence";
 
 export interface AgentRunInput {
   conversationId: string;
+  useAgent?: boolean;
+  requestId?:string;
   falConversationId?: string;
   projectId: string;
   prompt: string;
@@ -80,7 +82,7 @@ export function resolveImageModel(input: RouteInput) {
   return imagePreferences(input)["text-to-image"];
 }
 
-async function reserveGeneration() {
+export async function reserveGeneration() {
   const cap = Number(process.env.REVIEWER_GENERATION_LIMIT ?? 5);
   if (!Number.isInteger(cap) || cap < 1 || cap > 100) throw new Error("Generation disabled.");
   const dir = path.join(getDataDir(), "generation-slots");
@@ -228,6 +230,7 @@ function mapPendingInput(req: AgentInputRequest, responseId: string): PendingAge
       inputRequestId: req.id,
       responseId,
       kind: "approval",
+      accepted:req.accepted_answers,
       title: "Execution Approval Required",
       description: req.prompt,
       status: req.status === "pending" ? "waiting" : req.status === "answered" ? "answered" : "rejected",
@@ -245,6 +248,7 @@ function mapPendingInput(req: AgentInputRequest, responseId: string): PendingAge
   const fields: PendingQuestionField[] = req.questions.map((q) => ({
     id: q.id,
     prompt: q.text,
+    multiple:q.multiple,allowText:q.allow_text,
     type: q.options.length > 0 ? "choice" : "text",
     required: true,
     options: q.options.map((opt) => ({
@@ -289,6 +293,17 @@ export function mapFalResponseSnapshot(
   const mappedPending = view.pending_inputs.map((p) => mapPendingInput(p, view.id));
   const activities = (view.fal.activities ?? []).map(mapActivity);
 
+  for (const op of view.output ?? []) {
+    if (op.type !== "fal.operation" || !op.progress) continue;
+    const { completed, total, message } = op.progress;
+    activities.push({
+      id: op.id, label: op.name,
+      status: op.status === "completed" ? "completed" :
+        op.status === "failed" || op.status === "cancelled" ? "failed" : "in_progress",
+      detail: [total ? completed + "/" + total : String(completed), message].filter(Boolean).join(" "),
+    });
+  }
+
   let status: ChatMessage["status"] = "streaming";
   if (view.fal.phase === "waiting_for_input" || mappedPending.some((p) => p.status === "waiting")) {
     status = "waiting_for_input";
@@ -309,14 +324,14 @@ export function mapFalResponseSnapshot(
     pendingInputs: mappedPending,
     activatedSkills: view.fal.activated_skills ?? [],
     modelUsed: context.modelId,
-    settledCostUsd: view.usage?.cost?.settled ?? view.usage?.cost?.estimated ?? undefined,
+    settledCostUsd: view.usage?.cost?.settled ?? undefined,
     errorDetail: view.error ? `${view.error.code}: ${view.error.message}` : undefined,
   };
 }
 
 /**
  * Evaluates cost guardrails & credential availability before calling fal Agent SDK,
- * then returns a pinned image result.
+ * then executes the selected cloud mode.
  */
 export async function* executeAgentStream(
   input: AgentRunInput,
@@ -408,7 +423,7 @@ export async function* executeAgentStream(
         `**To run live fal Agent generations:**`,
         `1. Create an API key with the **AGENT** permission preset at \`https://fal.ai/dashboard/keys\`.`,
         `2. Set \`FAL_KEY=your_key_here\` in \`.env.local\` and restart the dev server.`,
-        `3. Click **Retry** on this message to execute it with \`@fal-ai/client\` (\`agent.stream()\`).`,
+        "3. Click **Retry** in the selected cloud mode.",
       ].join("\n"),
       activities: [
         {
@@ -474,20 +489,28 @@ export async function* executeAgentStream(
     return;
   }
 
-  const references = [
-    ...(input.referenceUrls ?? []),
-    ...(input.inputArtifactIds ?? []).map(id => db.artifacts.find(a =>
-      a.type === "image" && a.id === id)?.url ?? ""),
-  ];
+  const references = [...(input.referenceUrls ?? [])];
+  const attachments = [...(input.attachments ?? [])];
+  for (const id of input.inputArtifactIds ?? []) {
+    const art = db.artifacts.find(a=>a.type==="image" && a.id===id);
+    if(!art) throw new Error("The selected source image is no longer available.");
+    if(art.url.startsWith("/api/uploads/")) {
+      attachments.push({id,kind:"image",name:art.title,mimeType:art.mimeType??"image/png",
+        source:"upload",sizeBytes:0,url:art.url});
+    } else references.push(art.url);
+  }
   if (references.some(url => !url.startsWith("https://") || !validateSafeReferenceUrl(url).valid)) {
     throw new Error("Select an available image or provide a public HTTPS image URL.");
   }
-  await reserveGeneration();
   const fal = getServerFalClient();
+  if (input.useAgent) {
+    await fal.agent.models.listAgentModels({ signal, timeoutMs: 6000 });
+  }
+  await reserveGeneration();
 
   // Promote any local staged uploads (/api/uploads/<name>) to fal.storage CDN before editing
   const promotedAttachments: MediaAttachment[] = [];
-  for (const att of input.attachments ?? []) {
+  for (const att of attachments) {
     if (!att.uploadedToFal && att.url.startsWith("/api/uploads/")) {
       const fileKey = decodeURIComponent(att.url.slice("/api/uploads/".length));
       if (/^upl-[a-z0-9-]+(\.[a-z0-9]+)?$/i.test(fileKey)) {
@@ -515,6 +538,14 @@ export async function* executeAgentStream(
   if (urls.some(url => !url.startsWith("https://") || !validateSafeReferenceUrl(url).valid)) {
     throw new Error("A valid HTTPS image or successful upload is required.");
   }
+  if (input.useAgent) {
+    const request = buildFalAgentRequest({
+      ...input, attachments: promotedAttachments, referenceUrls: references,
+      inputArtifactIds: [], reviewBeforeGenerating: true,
+    });
+    yield* streamRemote(input, { request }, signal);
+    return;
+  }
   const ratio = input.aspectRatio ?? "1:1";
   const size = {"1:1":"square_hd","16:9":"landscape_16_9","9:16":"portrait_16_9","4:3":"landscape_4_3"}[ratio];
   // Agent preferences cannot enforce an allowlist. Submit only the pinned endpoint.
@@ -526,15 +557,63 @@ export async function* executeAgentStream(
     },
     abortSignal: signal,
   }).catch(() => { throw new Error("Image request failed. Check endpoint access and quota before retrying."); });
-  const data = result.data as { images?: { url: string; content_type?: string }[] };
+  const data = result.data as { images?: { url: string; content_type?: string; width?:number; height?:number }[] };
   const image = data.images?.[0];
   if (!image || !validateSafeReferenceUrl(image.url).valid) throw new Error("No usable image returned.");
   yield {
     status: "completed", phase: "finished", modelUsed: endpoint, outputText: "Generated studio image.",
     activities: [], pendingInputs: [], activatedSkills: [],
     artifacts: [{ id: crypto.randomUUID(), title: input.prompt.slice(0,80), type: "image",
-      url: image.url, mimeType: image.content_type, beforeUrl: urls[0], prompt: input.prompt,
+      url: image.url, width:image.width,height:image.height, mimeType: image.content_type, beforeUrl: urls[0], prompt: input.prompt,
       modelId: endpoint, provider: "fal", createdAt: new Date().toISOString(),
       conversationId: input.conversationId, projectId: input.projectId }],
   };
+}
+
+type RemoteAction = { request: AgentRequest } | {
+  id: string;
+  reply?: Parameters<AgentClient["responses"]["answer"]>[1];
+};
+
+export function agentFailure(error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  if (status === 401 || status === 403) return "Access denied. Verify the server key and fal AGENT permission.";
+  return "Agent connection interrupted. Resume a saved response before starting another paid request.";
+}
+
+export async function* streamRemote(input: AgentRunInput, action: RemoteAction, signal?: AbortSignal) {
+  const api = getServerFalClient().agent.responses;
+  if (isPaidGenerationDisabled() && ("request" in action || action.reply)) {
+    throw new Error("Paid generation disabled.");
+  }
+  const initial = "request" in action
+    ? await api.create(action.request, { signal, idempotencyKey:input.requestId })
+    : action.reply
+      ? await api.answer(action.id, action.reply, { signal, idempotencyKey: action.reply.input_request_id })
+      : await api.retrieve(action.id, { signal });
+  const first = mapFalResponseSnapshot(initial, input);
+  yield first;
+  if (first.status !== "streaming") return;
+  for await (const view of api.stream(initial.id, { signal, maxReconnects: 3 })) {
+    const snapshot = mapFalResponseSnapshot(view, input);
+    yield snapshot;
+    if (snapshot.status !== "streaming") return;
+  }
+  throw new Error("Incomplete Agent stream.");
+}
+
+export async function checkpointAgent(conversationId: string, messageId: string, snapshot: MappedAgentSnapshot) {
+  if (!snapshot.falResponseId) return;
+  await updateStudioDb(current => {
+    const c = current.conversations.find(item => item.id === conversationId);
+    const m = c?.messages.find(item => item.id === messageId);
+    if (!c || !m) return;
+    c.falConversationId = snapshot.falConversationId ?? c.falConversationId;
+    m.falResponseId = snapshot.falResponseId;
+    m.content = snapshot.outputText;
+    m.phase = snapshot.phase;
+    m.activities = snapshot.activities;
+    m.status = "streaming";
+    m.pendingInputs = [];
+  });
 }

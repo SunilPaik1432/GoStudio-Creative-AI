@@ -63,3 +63,9 @@ export function sumCommittedSpend(records: readonly SpendRecord[]): number {
   }, 0);
   return Number(total.toFixed(4));
 }
+
+export function reservedUsd(jobs: readonly import("../types/studio").GenerationJob[]) {
+  return jobs.reduce((total,j)=>total+(
+    j.providerUsed !== "local" && (j.status==="queued" || j.status==="running" || j.status==="waiting_for_input")
+      ? j.estimatedUsd : 0),0);
+}

@@ -1,12 +1,15 @@
-# Offline verification ? 17 December 2026
+﻿# Final stabilization evidence
 
 | Check | Result |
-| --- | --- |
-| npm run test | 45 passed in 6 files, including mocked image and edit calls, approval, legacy resume rejection, concurrent quota, reset and login |
-| npm run typecheck | Passed |
-| npm run build | Passed, 19 static pages generated. Replaced Google font downloads with installed fonts and system fallbacks after the first offline build failed. |
-| npm run secret-scan | Passed. Git ignores .env.local. Exact configured credentials absent from Git index and checked browser chunks. |
-| Local production auth | Anonymous / and /api/studio returned 401, authenticated health returned 200, cross-origin write returned 403 |
-| Smoke script | Syntax passed. Unsupported video mode exited 2 before network access. |
+|---|---|
+| npm test -- --silent | 69 passed across 9 files. 46 unit and 23 integration (15 API, 8 media jobs). |
+| TypeScript and npm run lint | Passed. Corrected a hook warning and linted affected code. |
+| Repository secret scan | Passed after replacing credential-like test literals. |
+| npm audit --omit=dev | Zero reported production vulnerabilities at check time. |
+| npm run build | Next.js 16.5.1 production build passed, 20/20 static pages. |
+| npm run test:e2e | 5 passed, 0 skipped. Three scenarios across configured projects. |
+| Docker | Runtime pending. Desktop Linux engine pipe unavailable. |
 
-No live fal requests or paid generation. No public deployment or browser E2E run. Endpoint permissions, returned media, actual prices and edit fidelity remain unverified. Use the controlled procedure in DEPLOYMENT.md before 24 December 2026.
+**74 passing cases, zero failures.** Targeted reruns and historical batches are excluded. Playwright used loopback production port 14633, isolated data, synthetic reviewer auth and paid execution disabled. Desktop Chrome and emulated Pixel 5 covered local journeys, responsive overflow and media availability. Screenshots go to ignored test output. Windows required stopping the test server during teardown after all cases passed.
+
+No real paid API, cloud deployment, hosted CI, full accessibility or multi-instance test. See [coverage](REQUIREMENTS_VERIFICATION.md) and [live protocol](DEPLOYMENT.md).

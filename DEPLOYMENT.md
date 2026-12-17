@@ -1,30 +1,20 @@
-# Reviewer deployment
+﻿# Private reviewer deployment
 
-Use one Node server behind HTTPS with a private persistent data directory. Keep the Node port on loopback. Forward the original Host, Origin and Authorization headers, disable shared caching and rate-limit login attempts at the reverse proxy. Avoid public previews and ephemeral filesystems.
+Use one Node process per reviewer and a private writable local filesystem with atomic rename and hard-link support. Keep the service behind TLS and a private access boundary. Forward Authorization and the original Origin. Disable proxy caching, response buffering for streams and credential logging. Never expose development mode.
 
-1. Keep .env.local on the server only. Set FAL_KEY there only. Never put it in client variables, Docker layers, shell arguments, screenshots or Git.
-2. Set REVIEWER_USER and a dedicated REVIEWER_PASSWORD of at least 20 random ASCII characters. Use a password manager to share only the reviewer login privately. Set REVIEWER_ORIGIN to the exact public HTTPS origin without a trailing slash. Production returns 503 without credentials and 401 on invalid login.
-3. Use GOSTUDIO_DATA_DIR=.data/reviewer for a separate review workspace. Keep the same volume across restarts. Do not copy personal data. The reviewer can modify all projects in this workspace.
-4. Set REVIEWER_GENERATION_LIMIT=5, GOSTUDIO_MAX_GENERATIONS_PER_MINUTE=2, GOSTUDIO_MAX_SESSION_SPEND_USD=1 and GOSTUDIO_DISABLE_PAID_GENERATION=true. Atomic slot files count attempts including failures, across restarts and spend resets. The dollar gate is estimated and resettable. The slot cap is independent.
-5. Run npm run build then npm start -- --hostname 127.0.0.1. Check login at the public origin and verify unauthenticated /api/studio returns 401. Test Local mode first.
-6. Only during an authorized live window set GOSTUDIO_DISABLE_PAID_GENERATION=false and restart. Stop before key expiry on 24 Dec 2026. Disable again and restart. Submit saved evidence by 25 Dec. Rotate credentials and remove access after review.
+1. Follow [README setup](README.md). Configure REVIEWER_USER, a unique random REVIEWER_PASSWORD of at least 20 characters, exact REVIEWER_ORIGIN including port, and persistent GOSTUDIO_DATA_DIR. Enable GOSTUDIO_DISABLE_PAID_GENERATION. Leave cloud keys unset for offline review.
+2. Run npm ci, npm run build and npm start -- --hostname 127.0.0.1. If port 3000 is reserved, adjust the origin and use `npx next start --hostname 127.0.0.1 --port 14634`.
+3. Alternatively export reviewer variables to Compose. Run `docker compose config --quiet` then `docker compose up --build -d`. Compose binds loopback port 3000, mounts /app/.data and disables paid requests. Avoid printing expanded configuration. Docker runtime qualification remains pending.
+4. Verify unauthenticated requests fail, authenticated GET /api/health reports paid generation disabled, and a saved project and upload survive restart. Back up the entire stopped volume before upgrades. Roll back application and matching snapshot together.
 
-## Controlled local smoke
+## Existing data
 
-Use localhost before configuring the public origin. With the server stopped, load only the reviewer fields in PowerShell and start the production server with paid execution temporarily enabled. Do this only after approval.
+Configured users now read GOSTUDIO_DATA_DIR/reviewers/<SHA-256 of exact UTF-8 REVIEWER_USER in lowercase hex>/. Changing the username changes the directory. Before switching, stop the app and back up the old root. After verifying sole ownership, copy the old database, uploads and generation slot records together into the empty reviewer directory. Exclude the reviewers tree itself. Check history, usage and files before retiring the original. Browser drafts are separately scoped and may require manual transfer. Never automatically attribute unowned data to a new login.
 
-```powershell
-Get-Content .env.local | ForEach-Object { if ($_ -match '^(REVIEWER_USER|REVIEWER_PASSWORD)=(.+)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] } }
-$env:GOSTUDIO_DISABLE_PAID_GENERATION='false'
-npm.cmd start -- --hostname 127.0.0.1
-```
+## Minimal live check only after explicit authorization
 
-In another PowerShell window repeat the first line only. Run one command at a time. Check the output and provider billing before the second. Paste a public HTTPS URL for an image you control.
-
-```powershell
-npm.cmd run smoke:fal -- generate --live
-$image = Read-Host 'Public HTTPS image URL'
-npm.cmd run smoke:fal -- edit --live $image
-```
-
-Stop with Ctrl+C and close both shells to discard overrides. Restart with paid generation disabled. The script sends one request per command through the same authenticated server and consumes the same quota.
+1. Obtain written permission for Agent, exact model scope, two operations and total spend ceiling. Verify provider controls enforce restrictions since Agent preferences are advisory. Stop if scope, price or enforcement is unclear. Use an isolated volume and company-approved server key. Leave optional media off.
+2. With paid execution still disabled, check configuration and allowed account permissions. Set session and daily caps within authorization, require approval and limit attempts to two. Local estimates cannot enforce provider invoices. Enable spending only for this window.
+3. Request one small single-image draft on the cheapest permitted Agent model. Record sanitized response ID, actual model, progress, output and provider charge. Stop on missing receipt or unexpected routing.
+4. Only with sufficient confirmed balance, ask for one contextual edit in the same conversation. Reload after the response ID persists. Reopen and resume the same response. Verify one edit, unchanged response ID, retained source and exactly two billed operations. Never resubmit on ambiguity.
+5. Disable spending, remove temporary credentials, restart and verify health. Reconcile provider receipts with ledger and reservations. Qualify video or other media under separate approval.

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getServerFalClient } from "@/lib/fal/client";
 import { hasFalKey } from "@/lib/security/env";
 import type { FalAuthState, ProviderAuthSnapshot } from "@/lib/types/studio";
@@ -52,11 +53,12 @@ export function classifyFalAuthError(err: unknown): {
 
   return {
     state: "provider_unavailable",
-    message: `Unable to reach fal Agent endpoint (${raw.slice(0, 140)}).`,
+    message: "Unable to reach fal Agent. Check connectivity and retry.",
   };
 }
 
 let cachedVerification: {
+  fingerprint: string;
   checkedAtMs: number;
   state: FalAuthState;
   message: string;
@@ -71,6 +73,7 @@ export async function inspectProviderAuthStatus(options?: {
 }): Promise<ProviderAuthSnapshot> {
   const ollama = await probeLocalOllama();
   const configured = hasFalKey();
+  const fingerprint = createHash("sha256").update(process.env.FAL_KEY ?? "").digest("hex");
 
   if (!configured) {
     cachedVerification = null;
@@ -85,7 +88,7 @@ export async function inspectProviderAuthStatus(options?: {
   }
 
   if (!options?.verifyRemote) {
-    if (cachedVerification && Date.now() - cachedVerification.checkedAtMs < 60_000) {
+    if (cachedVerification?.fingerprint === fingerprint && Date.now() - cachedVerification.checkedAtMs < 60_000) {
       return {
         falAuthState: cachedVerification.state,
         falMessage: cachedVerification.message,
@@ -110,14 +113,14 @@ export async function inspectProviderAuthStatus(options?: {
     const fal = getServerFalClient();
     await fal.agent.models.listAgentModels({ timeoutMs: 6000 });
     cachedVerification = {
-      checkedAtMs: Date.now(),
+      fingerprint, checkedAtMs: Date.now(),
       state: "verified",
       message: "FAL_KEY authenticated with fal Agent SDK permissions.",
     };
   } catch (err) {
     const classified = classifyFalAuthError(err);
     cachedVerification = {
-      checkedAtMs: Date.now(),
+      fingerprint, checkedAtMs: Date.now(),
       state: classified.state,
       message: classified.message,
     };

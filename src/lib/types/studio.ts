@@ -1,6 +1,6 @@
 export type ThemeMode = "light" | "dark" | "aurora" | "neon";
 
-export type ProviderMode = "local" | "fal";
+export type ProviderMode = "local" | "fal" | "agent";
 
 export type FalAuthState =
   | "unconfigured"
@@ -12,6 +12,9 @@ export type FalAuthState =
 export type StudioView =
   | "home"
   | "chat"
+  | "media-lab"
+  | "workspace"
+  | "director"
   | "image-studio"
   | "video-studio"
   | "media-library"
@@ -71,6 +74,8 @@ export interface PendingQuestionOption {
 }
 
 export interface PendingQuestionField {
+  multiple?:boolean;
+  allowText?:boolean;
   id: string;
   prompt: string;
   type: "choice" | "text" | "confirm" | "approval";
@@ -81,6 +86,7 @@ export interface PendingQuestionField {
 }
 
 export interface PendingAgentInput {
+  accepted?:("approve"|"reject")[];
   inputRequestId: string;
   responseId: string;
   kind: "question" | "approval";
@@ -91,6 +97,8 @@ export interface PendingAgentInput {
 }
 
 export interface ChatMessage {
+  workflowStep?:string;
+  workflowRejected?:boolean;
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
@@ -107,7 +115,10 @@ export interface ChatMessage {
   pendingInputs?: PendingAgentInput[];
   activatedSkills?: string[];
   errorDetail?: string;
+  jobId?: string;
   retryPayload?: {
+    skills?: string[];
+    durationSec?: number;
     aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3";
     prompt: string;
     modelId: string;
@@ -120,6 +131,7 @@ export interface ChatMessage {
 }
 
 export interface CreativeProject {
+  workspace?: import("../workspace").Workspace;
   id: string;
   name: string;
   description: string;
@@ -129,6 +141,7 @@ export interface CreativeProject {
 }
 
 export interface ConversationThread {
+  workflow?: import("../workflow").Workflow;
   id: string;
   falConversationId?: string;
   projectId: string;
@@ -163,6 +176,9 @@ export interface SavedSkillRecipe {
 }
 
 export interface GenerationJob {
+  media?: { remoteId?:string; phase:string; prompt:string; source?:string };
+  fingerprint?: string;
+  requestId?: string;
   id: string;
   conversationId: string;
   projectId: string;

@@ -46,10 +46,10 @@ Summary of Implementation:
 - Includes a zero-cost Local / Free Mode (powered by local Ollama + browser HTML5 canvas tools) alongside fal Agent SDK Mode, plus a 6-state non-spending FAL_KEY verifier and cost safeguards.
 
 Note on fal AGENT Key Verification:
-- While testing with a fal API key, the Agent endpoint returned "This API key requires the AGENT preset permissions", and the current dashboard preset list shows API, Deploy, Read-only, Billing, Compute, Serverless, Full access, and Custom without a visible AGENT preset.
-- The app cleanly classifies this state via GET /api/fal/auth-status, passes full mocked SDK integration tests for agent.stream() and responses.answer(), and runs live end-to-end in Local / Free Mode at INR 0.
+- Paid execution requires explicit authorization. See REQUIREMENTS_VERIFICATION.md for outstanding provider checks.
+- The app cleanly classifies this state via GET /api/fal/auth-status, passes full mocked SDK integration tests for agent.responses.stream() and responses.answer(), and runs live end-to-end in Local / Free Mode at INR 0.
 
-Version 1 (Shipped Live) & Version 2 (Next) lists are documented at the top of README.md and in WRITEUP.md.
+Version 1 (Implemented locally) & Version 2 (Next) lists are documented at the top of README.md and in WRITEUP.md.
 
 Best regards,
 <Your Full Name>

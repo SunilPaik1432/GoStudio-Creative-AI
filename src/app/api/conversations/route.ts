@@ -1,8 +1,10 @@
+import {workflowSchema} from "@/lib/workflow";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { updateStudioDb } from "@/lib/storage/persistence";
 
 const CreateConversationSchema = z.object({
+  workflow:workflowSchema.optional(),
   projectId: z.string().trim().min(1).default("proj-default"),
   title: z.string().trim().min(1).max(120).default("New Creative Session"),
   preferredModelId: z.string().trim().min(1).default("fal-agent/auto"),
@@ -40,7 +42,7 @@ export async function POST(req: Request) {
       modality: parsed.data.modality,
       createdAt: now,
       updatedAt: now,
-      messages: [],
+      messages: [], workflow:parsed.data.workflow,
     };
 
     await updateStudioDb((db) => {

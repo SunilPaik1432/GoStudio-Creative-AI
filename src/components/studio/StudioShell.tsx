@@ -27,6 +27,13 @@ import {
   Cloud,
 } from "lucide-react";
 import type { CatalogModel } from "@/lib/catalog/models";
+import { AgentSkills } from "./AgentSkills";
+import { checkpoint } from "@/lib/workflow";
+import { MediaLab,type MediaSeed } from "./MediaLab";
+import { mediaModels } from "@/lib/catalog/media";
+import { CreativeDesk, Director, type Run } from "./CreativeDesk";
+import { emptyWorkspace, brandNotes, type Workspace, type Format } from "@/lib/workspace";
+import { getModelById, imageIds } from "@/lib/catalog/models";
 import type { SpendRecord } from "@/lib/cost/budget";
 import type {
   ChatMessage,
@@ -62,6 +69,8 @@ import { ConfirmDialog, ToastItem, ToastStack } from "./StudioFeedback";
 import { GoStudioMark } from "./GoStudioMark";
 
 interface StudioStatePayload {
+  scope:string;
+  analytics:{remainingBudgetUsd:number};
   projects: CreativeProject[];
   conversations: ConversationThread[];
   artifacts: GeneratedArtifact[];
@@ -74,6 +83,7 @@ interface StudioStatePayload {
   auth: ProviderAuthSnapshot;
   runtime: {
     falConfigured: boolean;
+    paidGenerationDisabled: boolean;
     mode: "live" | "unconfigured";
     maxSessionSpendUsd: number;
     approvalThresholdUsd: number;
@@ -87,7 +97,10 @@ const RAIL_ITEMS: Array<{
 }> = [
   { id: "home", label: "Home", icon: Home },
   { id: "chat", label: "Chat", icon: Sparkles },
+  { id: "workspace", label: "Brand & assets", icon: Palette },
+  { id: "director", label: "Creative studios", icon: Wand2 },
   { id: "image-studio", label: "Image", icon: ImageIcon },
+  { id: "media-lab", label: "Media studio", icon: Video },
   { id: "video-studio", label: "Video", icon: Video },
   { id: "media-library", label: "Library", icon: Library },
   { id: "prompts-skills", label: "Skills", icon: Wand2 },
@@ -121,10 +134,13 @@ function getStatusPillMeta(
 
 export function StudioShell() {
   const [data, setData] = useState<StudioStatePayload | null>(null);
+  const [seed,setSeed]=useState<MediaSeed>({});
+  const [collapsed,setCollapsed]=useState(false);
   const [activeView, setActiveView] = useState<StudioView>("home");
   const [activeProjectId, setActiveProjectId] = useState<string>("proj-default");
   const [activeConversationId, setActiveConversationId] = useState<string>("");
   const [draftPrompt, setDraftPrompt] = useState("");
+  const [draftLoaded,setDraftLoaded] = useState(false);
   const [selectedModelId, setSelectedModelId] = useState("fal-agent/auto");
   const [selectedModality, setSelectedModality] = useState<CreativeModality>("auto");
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16" | "4:3">("16:9");
@@ -148,6 +164,22 @@ export function StudioShell() {
     onConfirm: () => void;
   } | null>(null);
 
+  const [drafts,setDrafts] = useState<Record<string,Workspace>>({});
+  const [saveStatus,setSaveStatus] = useState("Autosave on");
+  const timers = useRef<Record<string,ReturnType<typeof setTimeout>>>({});
+  const pendingSaves = useRef<Record<string,Workspace>>({});
+  useEffect(()=>{
+    const flush=()=>{
+      for(const [projectId,workspace] of Object.entries(pendingSaves.current)){
+        clearTimeout(timers.current[projectId]);
+        void fetch("/api/projects",{method:"PATCH",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify({projectId,workspace})}).catch(()=>{});
+      }
+    };
+    window.addEventListener("pagehide",flush);
+    return ()=>window.removeEventListener("pagehide",flush);
+  },[]);
+  const saves = useRef(Promise.resolve());
+  const workflow = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeFalResponseIdRef = useRef<string | null>(null);
 
@@ -175,8 +207,7 @@ export function StudioShell() {
     setActiveConversationId((prev) =>
       json.conversations.some((c) => c.id === prev) ? prev : (json.conversations[0]?.id ?? "")
     );
-    setSelectedModelId(json.settings.defaultModelId || "fal-agent/auto");
-    setAspectRatio(json.settings.defaultAspectRatio || "16:9");
+    return json;
   }, []);
 
   useEffect(() => {
@@ -186,6 +217,8 @@ export function StudioShell() {
       .then((json) => {
         if (!json || cancelled) return;
         setData(json);
+        try { setDraftPrompt(localStorage.getItem("go:chat-draft"+json.scope)??""); } catch {}
+        setDraftLoaded(true);
         setActiveProjectId((prev) =>
           json.projects.some((p) => p.id === prev)
             ? prev
@@ -208,6 +241,10 @@ export function StudioShell() {
     document.documentElement.setAttribute("data-theme", data.settings.theme);
     document.documentElement.classList.toggle("reduce-motion", data.settings.reduceMotion);
   }, [data]);
+
+  useEffect(()=>{
+    if(draftLoaded&&data) try { localStorage.setItem("go:chat-draft"+data.scope,draftPrompt); } catch {}
+  },[draftPrompt,draftLoaded,data]);
 
   const handleNewConversation = useCallback(async () => {
     setMobileNavOpen(false);
@@ -308,7 +345,8 @@ export function StudioShell() {
     convId: string,
     fallbackMsgId?: string
   ) => {
-    if (!response.body) return;
+    if (!response.ok || !response.body) {pushToast("Request unavailable","error");return;}
+    let last: { status: ChatMessage["status"]; outputText: string } | undefined;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -371,6 +409,7 @@ export function StudioShell() {
             });
           } else if (event.type === "snapshot" && event.snapshot) {
             const snap = event.snapshot;
+            last = snap;
             if (snap.falResponseId) {
               activeFalResponseIdRef.current = snap.falResponseId;
             }
@@ -405,6 +444,7 @@ export function StudioShell() {
               };
             });
           } else if (event.type === "error" && event.error) {
+            last = undefined;
             const msgId = event.assistantMessageId || targetAssistantId;
             setData((prev) => {
               if (!prev) return prev;
@@ -435,6 +475,7 @@ export function StudioShell() {
         }
       }
     }
+    return last;
   };
 
   const sendToConversation = async (
@@ -446,9 +487,11 @@ export function StudioShell() {
       inputArtifactIds?: string[];
       skills?: string[];
       modelOverride?: string;
+      project?:string;stepId?:string;mode?: ProviderMode; ratio?: Format; approved?: boolean;
+      retry?: ChatMessage["retryPayload"];
     }
   ) => {
-    if (!data) return;
+    if (!data || abortRef.current) return;
     setIsStreaming(true);
     activeFalResponseIdRef.current = null;
     const controller = new AbortController();
@@ -460,14 +503,18 @@ export function StudioShell() {
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
+          requestId: params.stepId??crypto.randomUUID(),
           conversationId: targetConversationId,
-          projectId: activeProjectId,
-          prompt: params.prompt,
-          providerMode: data.settings.providerMode,
+          projectId: params.project??activeProjectId,
+          prompt: !params.stepId&&!params.retry && workspace.apply && brandNotes(workspace,assets)
+            ? params.prompt + "\nBrand guidance: " + brandNotes(workspace,assets) : params.prompt,
+          providerMode: params.mode ?? data.settings.providerMode,
+          approvedByUser: params.approved,
           ollamaModel: data.settings.ollamaModel,
           modelId: params.modelOverride ?? selectedModelId,
-          modality: selectedModality,
-          aspectRatio,
+          modality: params.ratio ? "image" : params.retry?.modality ?? selectedModality,
+          aspectRatio: params.ratio ?? params.retry?.aspectRatio ?? aspectRatio,
+          durationSec: params.retry?.durationSec,
           attachments: params.attachments,
           referenceUrls: params.referenceUrls,
           inputArtifactIds: params.inputArtifactIds ?? [],
@@ -481,9 +528,9 @@ export function StudioShell() {
         return;
       }
 
-      await consumeNdjsonStream(res, targetConversationId);
+      return await consumeNdjsonStream(res, targetConversationId);
     } catch {
-      // Aborted or interrupted
+      if(!controller.signal.aborted)pushToast("Generation interrupted. Check history before retrying.","error");
     } finally {
       abortRef.current = null;
       setIsStreaming(false);
@@ -499,62 +546,49 @@ export function StudioShell() {
     skills?: string[];
   }) => {
     if (!activeConversation) return;
-    await sendToConversation(activeConversation.id, params);
+    const id = activeConversation.projectId===activeProjectId ? activeConversation.id : await handleNewConversation();
+    if(id) await sendToConversation(id, params);
   };
 
-  const handleSubmitApproval = async (
-    msg: ChatMessage,
-    pending: PendingAgentInput,
-    decision: "approve" | "reject"
-  ) => {
-    if (!activeConversation) return;
+  const answerMessage = async (msg:ChatMessage, payload: Record<string,unknown>)=>{
+    if(!activeConversation || abortRef.current)return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    activeFalResponseIdRef.current = msg.falResponseId ?? null;
     setIsStreaming(true);
     try {
-      const res = await fetch("/api/agent/answer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conversationId: activeConversation.id,
-          assistantMessageId: msg.id,
-          responseId: pending.responseId,
-          inputRequestId: pending.inputRequestId,
-          kind: "approval",
-          decision,
-        }),
+      const res=await fetch("/api/agent/answer",{
+        method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({conversationId:activeConversation.id,assistantMessageId:msg.id,...payload}),
       });
-      await consumeNdjsonStream(res, activeConversation.id, msg.id);
+      if(!res.ok){
+        const body=await res.json().catch(()=>null);
+        pushToast(body?.error || "Answer unavailable","error");
+        return;
+      }
+      const answer=await consumeNdjsonStream(res,activeConversation.id,msg.id);
+      if(answer?.status==="completed"&&msg.workflowStep&&payload.decision!=="reject"&&!controller.signal.aborted){
+        const state=await loadStudioState();
+        const thread=state?.conversations.find(c=>c.id===activeConversation.id);
+        abortRef.current=null;
+        if(thread&&checkpoint(thread)?.state==="ready")await advance(thread,true);
+      }
+    } catch {
+      if(!controller.signal.aborted)pushToast("Answer interrupted. Check this conversation before retrying.","error");
     } finally {
+      abortRef.current=null;
+      activeFalResponseIdRef.current=null;
       setIsStreaming(false);
       await loadStudioState();
     }
   };
 
-  const handleSubmitAnswers = async (
-    msg: ChatMessage,
-    pending: PendingAgentInput,
-    answers: Array<{ question_id: string; selected_option_ids: string[]; text?: string }>
-  ) => {
-    if (!activeConversation) return;
-    setIsStreaming(true);
-    try {
-      const res = await fetch("/api/agent/answer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conversationId: activeConversation.id,
-          assistantMessageId: msg.id,
-          responseId: pending.responseId,
-          inputRequestId: pending.inputRequestId,
-          kind: "answers",
-          answers,
-        }),
-      });
-      await consumeNdjsonStream(res, activeConversation.id, msg.id);
-    } finally {
-      setIsStreaming(false);
-      await loadStudioState();
-    }
-  };
+  const handleSubmitApproval = (msg:ChatMessage,pending:PendingAgentInput,decision:"approve"|"reject") =>
+    answerMessage(msg,{responseId:pending.responseId,inputRequestId:pending.inputRequestId,kind:"approval",decision});
+
+  const handleSubmitAnswers = (msg:ChatMessage,pending:PendingAgentInput,
+    answers:Array<{question_id:string;selected_option_ids:string[];text?:string}>) =>
+    answerMessage(msg,{responseId:pending.responseId,inputRequestId:pending.inputRequestId,kind:"answers",answers});
 
   const handleRenameConversation = async (id: string) => {
     const trimmed = renameText.trim();
@@ -572,6 +606,7 @@ export function StudioShell() {
   };
 
   const handleCancelStream = () => {
+    workflow.current = false;
     abortRef.current?.abort();
     const respId = activeFalResponseIdRef.current;
     if (respId) {
@@ -579,9 +614,8 @@ export function StudioShell() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ responseId: respId }),
-      }).catch(() => {});
-    }
-    pushToast("Generation cancelled", "info");
+      }).then(async r=>{pushToast(r.ok ? "Cancellation requested" : "Cancellation failed",r.ok?"info":"error");await loadStudioState();}).catch(()=>pushToast("Cancellation failed","error"));
+    } else pushToast("Stopped locally. A submitted cloud job may continue.", "info");
   };
 
   const handleLaunchFromStudio = (
@@ -612,9 +646,13 @@ export function StudioShell() {
   };
 
   const handleRunSkill = (skill: SavedSkillRecipe) => {
-    setSelectedModelId(skill.defaultModelId);
-    setDraftPrompt(skill.promptTemplate.replace("{{subject}}", "your brand hero subject"));
-    setActiveView("chat");
+    const subject=skill.promptTemplate.includes("{{subject}}") ? window.prompt("Subject for "+skill.name,draftPrompt) : "";
+    if(subject===null||(!subject.trim()&&skill.promptTemplate.includes("{{subject}}")))return;
+    const prompt=skill.promptTemplate.replaceAll("{{subject}}",()=>subject)+"\n"+skill.steps.join("\n");
+    const ref=skill.defaultModelId.endsWith("/edit")?assets.find(a=>a.type==="image"):undefined;
+    if(skill.defaultModelId.endsWith("/edit")&&!ref){pushToast("Import a project image for this edit skill.","warning");return;}
+    if(ref&&!confirm("Use "+ref.title+" as the edit reference?"))return;
+    void run([prompt],aspectRatio,skill.defaultModelId,ref,false,skill.falSkillName?[skill.falSkillName]:[]);
   };
 
   if (!data) {
@@ -628,6 +666,95 @@ export function StudioShell() {
     );
   }
 
+  const workspace = drafts[activeProjectId] ?? data.projects.find(p => p.id === activeProjectId)?.workspace ?? emptyWorkspace;
+  const assets = data.artifacts.filter(a => a.projectId === activeProjectId);
+  const remaining=data.analytics.remainingBudgetUsd;
+  const available = data.settings.providerMode === "local" || (data.runtime.falConfigured && !data.runtime.paidGenerationDisabled &&
+    (data.settings.providerMode !== "agent" || data.auth.falAuthState !== "permission_denied"));
+
+  const save = (patch: Partial<Workspace>) => {
+    const next = {...workspace,...patch};
+    setDrafts(prev=>({...prev,[activeProjectId]:next}));
+    pendingSaves.current[activeProjectId] = next;
+    setSaveStatus("Saving...");
+    clearTimeout(timers.current[activeProjectId]);
+    const persist = () => {
+      saves.current = saves.current.then(async()=>{
+        const response = await fetch("/api/projects",{method:"PATCH",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({projectId:activeProjectId, workspace:next})});
+        if (!response.ok) throw new Error();
+        if(pendingSaves.current[activeProjectId]===next)delete pendingSaves.current[activeProjectId];
+        if(!Object.keys(pendingSaves.current).length)setSaveStatus("Saved");
+      }).catch(()=>{setSaveStatus("Unsaved - check connection and field limits");pushToast("Workspace save failed","error");});
+    };
+    timers.current[activeProjectId] = setTimeout(persist,300);
+  };
+  const add = async (asset: Partial<GeneratedArtifact>) => {
+    const r = await fetch("/api/projects",{method:"PATCH",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({projectId:activeProjectId,asset})});
+    const json = await r.json();
+    if(!r.ok) throw new Error(json.error || "Image save failed");
+    setData(prev=>prev ? {...prev,artifacts:[json.artifact,...prev.artifacts]} : prev);
+    return json.artifact as GeneratedArtifact;
+  };
+
+  async function advance(thread:ConversationThread,approved=false){
+    if(workflow.current||!thread.workflow||abortRef.current)return;
+    const plan=thread.workflow;
+    if(!approved&&plan.provider!=="local"&&!window.confirm("Resume the saved paid workflow using "+plan.provider+"? Remaining steps can incur charges."))return;
+    workflow.current=true;
+    try{
+      for(let i=0;i<plan.steps.length && workflow.current;i++){
+        const point=checkpoint(thread);
+        if(point?.state!=="ready"){
+          if(point?.state==="missing input")pushToast("Previous step returned no image. Workflow paused.","warning");
+          break;
+        }
+        const result=await sendToConversation(thread.id,{
+          prompt:point.step.prompt.replaceAll("{{previous}}","the previous image"),modelOverride:plan.model,
+          mode:plan.provider,ratio:plan.ratio,approved:plan.provider==="fal",referenceUrls:[],attachments:[],
+          inputArtifactIds:point.source?[point.source]:[],skills:plan.skills,stepId:point.step.id,project:thread.projectId,
+        });
+        if(result?.status!=="completed"||!workflow.current)break;
+        const updated=await loadStudioState();
+        const latest=updated?.conversations.find(c=>c.id===thread.id);
+        if(!latest)break;
+        thread=latest;
+      }
+    }catch{pushToast("Workflow paused. Resume from chat.","warning");}
+    finally{workflow.current=false;}
+  }
+
+  const run: Run = async (prompts,ratio,model,reference,local=false,skills=[])=>{
+    if(isStreaming||workflow.current||!prompts.length||prompts.length>8)return;
+    const mode=local?"local":data.settings.providerMode;
+    const price=prompts.reduce((n,p,i)=>n+getModelById(model==="fal-agent/auto"?
+      imageIds[reference||(i>0&&p.includes("{{previous}}"))?4:0]:model).estimatedUnitUsd,0);
+    if(mode!=="local"){
+      if(!available||price>remaining){pushToast("Check provider availability and remaining budget","warning");return;}
+      if(!window.confirm("Run "+prompts.length+" paid step(s) via "+(mode==="agent"?"fal Agent":"fal Direct")+"? Estimate $"+price.toFixed(3)+". Actual charges vary. Approved steps continue automatically."))return;
+    }
+    const notes=workspace.apply?brandNotes(workspace,assets):"";
+    const plan={provider:mode,model,ratio,sourceId:reference?.id,skills,
+      steps:prompts.map(p=>({id:crypto.randomUUID(),prompt:(p+(notes?"\nBrand guidance: "+notes:"")).trim()}))};
+    if(plan.steps.some(s=>s.prompt.length>6000)){pushToast("Shorten your brief or brand notes to fit 6000 characters.","warning");return;}
+    try{
+      const r=await fetch("/api/conversations",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({projectId:activeProjectId,title:"New Session",preferredModelId:model,modality:"image",workflow:plan})});
+      if(!r.ok)throw new Error();
+      const thread:ConversationThread=(await r.json()).conversation;
+      await loadStudioState();
+      setActiveConversationId(thread.id);
+      if(!local)setActiveView("chat");
+      await advance(thread,true);
+      if(local){
+        const updated=await loadStudioState();
+        return updated?.conversations.find(c=>c.id===thread.id)?.messages.at(-1)?.content;
+      }
+    }catch{pushToast("Could not start workflow.","error");}
+  };
+  const progress=activeConversation&&checkpoint(activeConversation);
+
   const cycleTheme = () => {
     const order: ThemeMode[] = ["dark", "light", "aurora", "neon"];
     const next = order[(order.indexOf(data.settings.theme) + 1) % order.length];
@@ -638,12 +765,12 @@ export function StudioShell() {
   const statusPill = getStatusPillMeta(data.settings.providerMode, data.auth);
 
   return (
-    <div className="flex h-screen w-full overflow-hidden">
+    <div className="flex h-dvh w-full overflow-hidden">
       {/* Slim Left Icon Navigation Rail (Desktop) + Slide Drawer (Mobile) */}
       {!focusMode && (
         <aside
           aria-label="Studio navigation"
-          className={`fixed inset-y-0 left-0 z-30 flex w-60 flex-col border-r border-[var(--border-color)] bg-[var(--bg-rail)] transition-transform duration-150 md:static md:w-16 md:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-30 flex w-60 flex-col border-r border-[var(--border-color)] bg-[var(--bg-rail)] transition-transform duration-150 md:static md:translate-x-0 ${collapsed?"md:w-16":"md:w-16 xl:w-48"} ${
             mobileNavOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
@@ -671,8 +798,9 @@ export function StudioShell() {
             </button>
           </div>
 
+          <button className="mx-2 mt-2 hidden rounded-lg p-2 text-xs hover:bg-[var(--bg-subtle)] xl:block" aria-label="Toggle sidebar" aria-expanded={!collapsed} onClick={()=>setCollapsed(v=>!v)}>{collapsed?"Expand":"Collapse sidebar"}</button>
           {/* Rail Icons */}
-          <nav className="flex flex-1 flex-col gap-1 p-2" aria-label="Primary workspaces">
+          <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2" aria-label="Primary workspaces">
             <button
               type="button"
               onClick={() => void handleNewConversation()}
@@ -692,12 +820,14 @@ export function StudioShell() {
                   key={item.id}
                   type="button"
                   title={item.label}
+                  aria-current={active?"page":undefined}
                   aria-label={item.label}
                   onClick={() => {
+                    if(item.id==="media-lab")setSeed({});
                     setActiveView(item.id);
                     setMobileNavOpen(false);
                   }}
-                  className={`relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition md:flex-col md:gap-0.5 md:px-1 md:py-2 ${
+                  className={`relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition md:flex-col md:gap-0.5 md:px-1 md:py-2 ${collapsed?"":"xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5"} ${
                     active
                       ? "text-[var(--accent)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
@@ -711,7 +841,7 @@ export function StudioShell() {
                     />
                   )}
                   <Icon className="relative z-10 h-4 w-4 shrink-0" />
-                  <span className="relative z-10 text-[10px] md:text-[9px]">{item.label}</span>
+                  <span className={collapsed?"text-xs md:sr-only":"relative z-10 text-xs md:sr-only xl:not-sr-only"}>{item.label}</span>
                 </button>
               );
             })}
@@ -805,6 +935,7 @@ export function StudioShell() {
                     <button
                       type="button"
                       onClick={() => {
+                        setActiveProjectId(conv.projectId);
                         setActiveConversationId(conv.id);
                         setActiveView("chat");
                       }}
@@ -916,12 +1047,13 @@ export function StudioShell() {
             <button
               type="button"
               onClick={() => {
+                setSelectedModality("auto");
                 const nextMode = data.settings.providerMode === "local" ? "fal" : "local";
                 void updateSettings({ providerMode: nextMode });
                 pushToast(
                   nextMode === "local"
                     ? "Switched to Local / Free Mode (INR 0)"
-                    : "V1 images and edits. Cloud video, audio and 3D in Version 2.",
+                    : "Direct images and edits. Use Media studio for optional video, sound and 3D.",
                   "info"
                 );
               }}
@@ -936,7 +1068,7 @@ export function StudioShell() {
               ) : (
                 <>
                   <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span className="hidden sm:inline">fal V1 images</span>
+                  <span className="hidden sm:inline">{data.settings.providerMode === "agent" ? "fal Agent" : "fal Direct"}</span>
                 </>
               )}
             </button>
@@ -979,6 +1111,12 @@ export function StudioShell() {
         </header>
 
         {/* Active Canvas */}
+        {activeView==="chat"&&progress&&activeConversation?.workflow&&activeConversation.workflow.steps.length>1&&
+          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-color)] px-5 py-2 text-xs">
+            <progress value={progress.index} max={activeConversation.workflow.steps.length} aria-label="Workflow progress"/>
+            Workflow {progress.index}/{activeConversation.workflow.steps.length} / {progress.state}
+            {progress.state==="ready"&&!isStreaming&&<button className="text-[var(--accent)]" onClick={()=>void advance(activeConversation)}>Resume remaining steps</button>}
+          </div>}
         <main className="min-h-0 flex-1 overflow-y-auto">
           <AnimatePresence mode="wait">
             <motion.div
@@ -1006,6 +1144,7 @@ export function StudioShell() {
                   }}
                   onOpenView={setActiveView}
                   onOpenConversation={(id) => {
+                    setActiveProjectId(data.conversations.find(c=>c.id===id)?.projectId??activeProjectId);
                     setActiveConversationId(id);
                     setActiveView("chat");
                   }}
@@ -1045,7 +1184,7 @@ export function StudioShell() {
                   onSelectModality={setSelectedModality}
                   aspectRatio={aspectRatio}
                   onChangeAspectRatio={setAspectRatio}
-                  onChangeProviderMode={(mode) => void updateSettings({ providerMode: mode })}
+                  onChangeProviderMode={(mode) => {setSelectedModality("auto");void updateSettings({providerMode:mode});}}
                   onChangeOllamaModel={(model) => void updateSettings({ ollamaModel: model })}
                   onSendMessage={handleSendMessage}
                   queuedRefineArtifact={queuedRefineArtifact}
@@ -1056,9 +1195,19 @@ export function StudioShell() {
                     setActiveView("chat");
                   }}
                   onCancelStream={handleCancelStream}
-                  onRetryMessage={(msg) => {
-                    if (msg.retryPayload) {
-                      void handleSendMessage({
+                  onRetryMessage={async (msg) => {
+                    if (activeConversation && msg.providerUsed === "agent" && msg.falResponseId) {
+                      await answerMessage(msg,{responseId:msg.falResponseId,kind:"resume"});
+                      return;
+                    }
+                    if (activeConversation && msg.retryPayload) {
+                      if (msg.retryPayload.providerMode && msg.retryPayload.providerMode !== data.settings.providerMode) {
+                        pushToast("Select the original provider to retry, or send a new prompt.", "info");
+                        return;
+                      }
+                      void sendToConversation(activeConversation.id, {
+                        retry: msg.retryPayload, modelOverride: msg.retryPayload.modelId,
+                        skills: msg.retryPayload.skills,
                         prompt: msg.retryPayload.prompt,
                         attachments: msg.retryPayload.attachments ?? [],
                         referenceUrls: msg.retryPayload.referenceUrls ?? [],
@@ -1073,22 +1222,30 @@ export function StudioShell() {
                 />
               )}
 
+              {activeView === "workspace" && <CreativeDesk key={activeProjectId} w={workspace} save={save} status={saveStatus}
+                assets={assets} add={add} preview={setLightboxArtifact} notice={pushToast}/>}
+              {activeView === "director" && <Director key={activeProjectId} w={workspace} save={save} assets={assets} status={saveStatus}
+                projectId={data.scope+activeProjectId} provider={data.settings.providerMode} run={run} busy={isStreaming} ollama={data.auth.localReady && data.auth.ollamaModels.length>0}
+                remaining={remaining} ledger={data.spendLedger} available={available}/>}
               {activeView === "image-studio" && (
-                <ImageStudio
+                <ImageStudio key={activeProjectId} projectId={data.scope+activeProjectId} add={add} run={run} busy={isStreaming} available={available} remaining={remaining}
                   models={data.models}
-                  artifacts={data.artifacts}
+                  artifacts={assets}
                   providerMode={data.settings.providerMode}
                   onPreviewArtifact={setLightboxArtifact}
-                  onLaunchInChat={handleLaunchFromStudio}
                   onToast={pushToast}
                 />
               )}
 
+              {activeView==="media-lab" && <MediaLab key={activeProjectId} seed={seed} projectId={activeProjectId} assets={assets} jobs={data.jobs} remaining={remaining} reload={loadStudioState} preview={setLightboxArtifact}/>}
               {activeView === "video-studio" && (
                 <VideoStudio
                   models={data.models}
                   artifacts={data.artifacts}
-                  onLaunchInChat={handleLaunchFromStudio}
+                  onLaunchInChat={(prompt,modelId,_modality,options)=>{
+                    setSeed({prompt,modelId,source:options?.attachments?.[0]?.url??assets.find(a=>a.id===options?.inputArtifactIds?.[0])?.url});
+                    setActiveView("media-lab");
+                  }}
                   onToast={pushToast}
                 />
               )}
@@ -1099,6 +1256,8 @@ export function StudioShell() {
                   projects={data.projects}
                   onPreview={setLightboxArtifact}
                   onRefine={(art) => {
+                    setActiveProjectId(art.projectId);
+                    if(art.type!=="image"){setSeed({modelId:mediaModels[art.type==="video"?3:art.type==="3d"?7:4].id,source:art.type==="video"?art.url:undefined,prompt:art.prompt});setActiveView("media-lab");return;}
                     if (art.type === "image") setSelectedModelId("fal-agent/auto");
                     setQueuedRefineArtifact(art);
                     setActiveView("chat");
@@ -1114,6 +1273,7 @@ export function StudioShell() {
                 />
               )}
 
+              {activeView==="prompts-skills"&&<AgentSkills enabled={data.settings.providerMode==="agent"&&data.runtime.falConfigured} run={(name,brief)=>void run([brief],aspectRatio,"fal-agent/auto",undefined,false,[name])}/>}
               {activeView === "prompts-skills" && (
                 <PromptsSkillsView
                   prompts={data.prompts}
@@ -1126,14 +1286,20 @@ export function StudioShell() {
                     )
                   }
                   onRunSkill={handleRunSkill}
+                  onRemoveSkill={async id=>{
+                    const r=await fetch("/api/skills",{method:"DELETE",body:JSON.stringify({id})});
+                    if(!r.ok)pushToast("Could not delete skill","error");
+                    await loadStudioState();
+                  }}
                   onCreateSkill={async (payload) => {
-                    await fetch("/api/skills", {
-                      method: "POST",
+                    const r=await fetch("/api/skills", {
+                      method: payload.id?"PATCH":"POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify(payload),
                     });
+                    if(!r.ok){pushToast("Check description, prompt and up to eight steps.","error");return false;}
                     pushToast("Saved custom skill", "success");
-                    await loadStudioState();
+                    await loadStudioState();return true;
                   }}
                 />
               )}
@@ -1213,6 +1379,11 @@ export function StudioShell() {
         onChangeTheme={(theme) => void updateSettings({ theme })}
         onRunSkill={handleRunSkill}
         skills={data.skills}
+        entries={[
+          ...data.projects.map(p=>({id:"p-"+p.id,label:p.name,group:"Projects",terms:p.description,run:()=>{setActiveProjectId(p.id);setActiveView("workspace");}})),
+          ...data.artifacts.map(a=>({id:"a-"+a.id,label:a.title,group:"Media",terms:a.prompt||"",run:()=>setLightboxArtifact(a)})),
+          ...data.conversations.map(c=>({id:"c-"+c.id,label:c.title,group:"Conversations",terms:c.messages.map(m=>m.content).join(" "),run:()=>{setActiveProjectId(c.projectId);setActiveConversationId(c.id);setActiveView("chat");}})),
+        ]}
       />
 
       <MediaLightbox artifact={lightboxArtifact} onClose={() => setLightboxArtifact(null)} />

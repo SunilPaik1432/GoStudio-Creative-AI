@@ -49,7 +49,8 @@ export class SlidingWindowRateLimiter {
   }
 }
 
-const globalRateLimiter = new SlidingWindowRateLimiter(12, 60_000);
+const configuredLimit=Number(process.env.GOSTUDIO_MAX_GENERATIONS_PER_MINUTE??12);
+const globalRateLimiter = new SlidingWindowRateLimiter(Number.isInteger(configuredLimit)&&configuredLimit>0&&configuredLimit<=120?configuredLimit:12,60_000);
 
 export function getGlobalRateLimiter(): SlidingWindowRateLimiter {
   return globalRateLimiter;

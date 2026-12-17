@@ -39,3 +39,15 @@ describe("UI Components", () => {
     expect(onApprove).toHaveBeenCalledWith(expect.objectContaining({ inputRequestId: "req-1" }), "approve");
   });
 });
+
+it("renders SDK question choices through OpenUI and enforces required multi-select",()=>{
+  const answer=vi.fn();
+  render(<PendingInputCard pending={{kind:"question",inputRequestId:"input",responseId:"r",status:"waiting",title:"Select styles",
+    fields:[{id:"style",type:"choice",prompt:"Choose styles",required:true,multiple:true,allowText:false,
+      options:[{id:"a",label:"Matte",value:"a"},{id:"b",label:"Gloss",value:"b"}]}]}} onSubmitApproval={vi.fn()} onSubmitAnswers={answer}/>);
+  const submit=screen.getByText("Submit Answer") as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(screen.getByText("Matte"));fireEvent.click(screen.getByText("Gloss"));
+  fireEvent.click(submit);
+  expect(answer.mock.calls[0][1]).toEqual([{question_id:"style",selected_option_ids:["a","b"]}]);
+});

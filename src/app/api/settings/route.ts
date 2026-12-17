@@ -4,7 +4,7 @@ import { updateStudioDb } from "@/lib/storage/persistence";
 
 const SettingsSchema = z.object({
   theme: z.enum(["light", "dark", "aurora", "neon"]).optional(),
-  providerMode: z.enum(["local", "fal"]).optional(),
+  providerMode: z.enum(["local", "fal", "agent"]).optional(),
   ollamaModel: z.string().trim().min(1).max(80).optional(),
   defaultModelId: z.string().trim().min(1).optional(),
   defaultAspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3"]).optional(),
