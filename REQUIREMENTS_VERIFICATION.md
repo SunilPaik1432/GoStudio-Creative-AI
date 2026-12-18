@@ -42,3 +42,20 @@ Use the suffixes below with REQ- in [the original requirements](REQUIREMENTS.md)
 | DOC-01 | IMPLEMENTED | Release docs linked in README. |
 | LOCAL-01 | OFFLINE VERIFIED | Local fallback and canvas flow. Running Ollama inference unverified. |
 | AUTH-01 | INCOMPLETE | Five provider states plus independent local readiness. No live permission check this run. |
+
+## Live Deployment and Demo
+
+- Live application: https://gostudio-creative-ai.onrender.com
+- Demo video: https://drive.google.com/file/d/1wzi4T5H_LSNnpUND8pyoX1kabzrLMeJH/view?usp=drivesdk
+- Product write-up: [WRITEUP.md](WRITEUP.md)
+
+### Latest Verification - 18 December 2026
+
+- Render deployment successful.
+- Live image generation and editing demonstrated.
+- Image upload, download and creative workspace demonstrated.
+- 74 automated tests passed.
+- Official fal Agent SDK integration tested offline.
+- Live Agent-specific execution and recovery remain unverified.
+- Optional multimodal generation requires provider authorization.
+- Reviewer credentials are shared privately.

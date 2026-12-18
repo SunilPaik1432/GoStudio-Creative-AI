@@ -4,7 +4,7 @@
 
 Go Studio turns a brief into a project with reusable prompts, an editable canvas and a record of each generation. Start in Local for planning, image adjustments, version restore, PNG export and video frame capture. Organize work with brand kits, moodboards, folders, search and ZIP export.
 
-The cloud integration includes official fal Agent response streaming, forms, approval checkpoints, skills and recovery, plus a separately labeled Direct image path. Media studio offers optional video generation and editing, audio, narration, sound effects and image-to-3D through a separate queue. These paths shipped in source. Paid inference has **not** been verified. Only the public catalog was checked live.
+The cloud integration includes official fal Agent response streaming, forms, approval checkpoints, skills and recovery, plus a separately labeled Direct image path. Media studio offers optional video generation and editing, audio, narration, sound effects and image-to-3D through a separate queue. These paths shipped in source. Direct image generation and editing have been demonstrated. Live Agent inference remains unverified. Only the public catalog was checked live.
 
 ## Version 2 priorities and reasons
 
@@ -50,4 +50,21 @@ Provision a private volume and reviewer credentials, then run `npm run build` an
 
 The [release tests](TEST_REPORT.md) passed 69 Vitest cases and five Playwright cases against the production server, including mobile emulation. TypeScript, ESLint, secret scan, production dependency audit and production build passed. Reproduce with `npm run verify`, `npm run lint`, `npm audit --omit=dev`, then `npm run test:e2e`. Use installed Chrome on Windows or `npx playwright install chromium` on Linux.
 
-No public deployment or paid provider verification was performed. Docker runtime is pending. Browser polling, estimated charges, CORS, WebGL support and single-process file storage limit production use. See the [one-page product write-up](WRITEUP.md), [status tracker](IMPLEMENTATION_TRACKER.md) and [requirements matrix](REQUIREMENTS_VERIFICATION.md).
+See the latest deployment and demo verification below. Docker runtime is pending. Browser polling, estimated charges, CORS, WebGL support and single-process file storage limit production use. See the [one-page product write-up](WRITEUP.md), [status tracker](IMPLEMENTATION_TRACKER.md) and [requirements matrix](REQUIREMENTS_VERIFICATION.md).
+
+## Live Deployment and Demo
+
+- Live application: https://gostudio-creative-ai.onrender.com
+- Demo video: https://drive.google.com/file/d/1wzi4T5H_LSNnpUND8pyoX1kabzrLMeJH/view?usp=drivesdk
+- Product write-up: [WRITEUP.md](WRITEUP.md)
+
+### Latest Verification - 18 December 2026
+
+- Render deployment successful.
+- Live image generation and editing demonstrated.
+- Image upload, download and creative workspace demonstrated.
+- 74 automated tests passed.
+- Official fal Agent SDK integration tested offline.
+- Live Agent-specific execution and recovery remain unverified.
+- Optional multimodal generation requires provider authorization.
+- Reviewer credentials are shared privately.

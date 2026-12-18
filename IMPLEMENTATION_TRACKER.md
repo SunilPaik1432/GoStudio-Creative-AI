@@ -77,3 +77,20 @@ Batch 1 recorded 46 distinct passing tests across runs and a passing typecheck. 
 | INCOMPLETE | Agent-specific multimodal routing, independent accounts, distributed locking, background workers, full restart and accessibility qualification, real mesh testing, Docker runtime, hosted CI and public release. |
 
 Follow [deployment and migration instructions](DEPLOYMENT.md) before reusing an existing data volume.
+
+## Live Deployment and Demo
+
+- Live application: https://gostudio-creative-ai.onrender.com
+- Demo video: https://drive.google.com/file/d/1wzi4T5H_LSNnpUND8pyoX1kabzrLMeJH/view?usp=drivesdk
+- Product write-up: [WRITEUP.md](WRITEUP.md)
+
+### Latest Verification - 18 December 2026
+
+- Render deployment successful.
+- Live image generation and editing demonstrated.
+- Image upload, download and creative workspace demonstrated.
+- 74 automated tests passed.
+- Official fal Agent SDK integration tested offline.
+- Live Agent-specific execution and recovery remain unverified.
+- Optional multimodal generation requires provider authorization.
+- Reviewer credentials are shared privately.
